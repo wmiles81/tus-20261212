@@ -1,6 +1,9 @@
 """Local Owner pairing, browser sessions and authorization."""
 
 import hashlib
+import json
+import re
+import sqlite3
 import secrets
 import sys
 import time
@@ -75,11 +78,11 @@ def issue_pair(home: Path, *, recovery: str | None = None) -> str:
             if allowed:
                 if owner is None:
                     recovery_secret = _token()
-                    db.execute("INSERT INTO owner VALUES (?, ?)", (OWNER, _digest(recovery_secret)))
+                    db.execute("INSERT INTO owner(id,recovery_digest) VALUES (?, ?)", (OWNER, _digest(recovery_secret)))
                 code = _token()
                 db.execute("DELETE FROM pair_challenge")
                 db.execute(
-                    "INSERT INTO pair_challenge VALUES (?, ?)",
+                    "INSERT INTO pair_challenge(code_digest,expires_at) VALUES (?, ?)",
                     (_digest(code), _now() + PAIR_SECONDS),
                 )
             record_audit(
@@ -99,31 +102,127 @@ def _session_digest(cookie: str, proof: str) -> str:
     return _digest(f"tus session {cookie}.{proof}")
 
 
-def redeem_pair(home: Path, code: str) -> tuple[str, str]:
-    """Consume a challenge and revoke the previous device in one commit."""
+LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
+OWNER_ACTIONS = {"read", "enroll", "commission.create"}
+OPERATOR_ACTIONS = set()
+
+
+def _verifier(phrase: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(phrase.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
+
+
+def set_passphrase(home: Path, recovery: str, passphrase: str) -> None:
+    """Offline only. The recovery secret is never accepted by an HTTP endpoint."""
+    if len(passphrase.strip()) < 12 or len(passphrase) > 512 or recovery == passphrase.strip():
+        raise ValueError("Use a distinct passphrase of 12 to 512 characters.")
+    with home_lock(home), access_db(home) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT recovery_digest FROM owner").fetchone()
+        allowed = row is not None and secrets.compare_digest(row[0], _digest(recovery))
+        if allowed:
+            salt = secrets.token_bytes(16)
+            db.execute("UPDATE owner SET salt=?, verifier=?, failures=0, retry_at=0",
+                       (salt, _verifier(passphrase, salt)))
+            db.execute("DELETE FROM pair_challenge WHERE issuer IS NOT NULL")
+        record_audit(db, "passphrase", OWNER, "granted" if allowed else "denied",
+                     actor=OWNER if allowed else None, grant="local-recovery" if allowed else None)
+    if not allowed:
+        raise RecoveryRequired("Owner recovery proof required.")
+
+
+def confirm_passphrase(db: sqlite3.Connection, principal: Principal, phrase: str) -> bool:
+    """Call inside a write transaction. Commit failed attempts to keep the rate limit."""
+    row = db.execute("SELECT * FROM owner").fetchone()
+    if principal.role != "owner" or not row["verifier"] or row["retry_at"] > _now():
+        return False
+    if secrets.compare_digest(row["verifier"], _verifier(phrase, row["salt"])):
+        db.execute("UPDATE owner SET failures=0, retry_at=0")
+        return True
+    db.execute("UPDATE owner SET failures=failures+1, retry_at=?",
+               (_now() + min(60, 2 ** min(row["failures"], 6)),))
+    return False
+
+
+def enroll(home: Path, principal: Principal, body: dict) -> str:
+    role, label, scope, phrase = (body.get(k) for k in ("role", "device", "scope", "passphrase"))
+    valid = (
+        set(body) == {"role", "device", "scope", "passphrase"}
+        and role in ("owner", "operator") and isinstance(label, str) and 0 < len(label.strip()) <= 80
+        and isinstance(scope, list) and len(scope) <= 100 and (role == "owner") == (scope == [])
+        and all(isinstance(cid, str) and LIVE_ID.fullmatch(cid) for cid in scope)
+        and isinstance(phrase, str) and len(phrase) <= 512
+        and not re.search(r"[\ud800-\udfff]", label + phrase)
+    )
+    with access_db(home) as db:
+        db.execute("BEGIN IMMEDIATE")
+        check(db, principal, "enroll", "device")
+        confirmed = valid and confirm_passphrase(db, principal, phrase)
+        if confirmed:
+            code = _token()
+            db.execute("""INSERT INTO pair_challenge(code_digest,expires_at,issuer,role,label,scope)
+                          VALUES (?,?,?,?,?,?)""",
+                       (_digest(code), _now()+PAIR_SECONDS, principal.device, role, label, json.dumps(scope)))
+        record_audit(db, "enroll", "device", "granted" if confirmed else "denied",
+                     actor=principal.actor, device=principal.device, grant="owner-proof" if confirmed else None)
+    if not confirmed:
+        raise HTTPException(403, "Owner confirmation and valid enrollment required.")
+    return code
+
+
+def redeem_pair(home: Path, code: str) -> tuple[str, str, str]:
+    """Only an offline recovery challenge replaces existing sessions."""
     with access_db(home) as db:
         db.execute("BEGIN IMMEDIATE")
         now = _now()
-        consumed = db.execute(
-            "DELETE FROM pair_challenge WHERE code_digest = ? AND expires_at > ?",
-            (_digest(code), now),
-        ).rowcount
-        if consumed:
-            session, proof = _token(), _token()
-            device = _token()
-            db.execute("UPDATE device SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
-            db.execute(
-                "INSERT INTO device (id, owner_id, session_digest, expires_at) VALUES (?, ?, ?, ?)",
-                (device, OWNER, _session_digest(session, proof), now + SESSION_SECONDS),
-            )
-            record_audit(db, "pair", OWNER, "granted", actor=OWNER, device=device, grant="pair-code")
-            return session, proof
+        row = db.execute("""SELECT * FROM pair_challenge WHERE code_digest=? AND expires_at>?
+                            AND (issuer IS NULL OR issuer IN (SELECT id FROM device
+                            WHERE role='owner' AND expires_at>? AND revoked_at IS NULL))""",
+                         (_digest(code), now, now)).fetchone()
+        if row:
+            session, proof, device = _token(), _token(), _token()
+            if row["issuer"] is None:
+                db.execute("UPDATE device SET revoked_at=? WHERE revoked_at IS NULL", (now,))
+                db.execute("DELETE FROM pair_challenge")
+            else:
+                db.execute("DELETE FROM pair_challenge WHERE code_digest=?", (_digest(code),))
+            db.execute("""INSERT INTO device(id,owner_id,session_digest,expires_at,role,label,scope)
+                          VALUES (?,?,?,?,?,?,?)""",
+                       (device, OWNER, _session_digest(session, proof), now + SESSION_SECONDS,
+                        row["role"], row["label"], row["scope"]))
+            record_audit(db, "pair", row["role"], "granted", actor=_actor(row), device=device, grant="pair-code")
+            return session, proof, row["role"]
         record_audit(db, "pair", OWNER, "denied")
-    raise HTTPException(status_code=403, detail="Pairing code is invalid or expired.")
+    raise HTTPException(403, "Pairing code is invalid or expired.")
 
 
 def csrf_for(session: str) -> str:
     return _digest("tus csrf " + session)
+
+
+def _actor(row) -> str:
+    return OWNER if row["role"] == "owner" else "local-operator"
+
+
+def scope_for(db: sqlite3.Connection, principal: Principal) -> list[str] | None:
+    row = db.execute("SELECT * FROM device WHERE id=? AND revoked_at IS NULL AND expires_at>?",
+                     (principal.device, _now())).fetchone()
+    if not row or (_actor(row), row["role"]) != (principal.actor, principal.role):
+        raise HTTPException(401, "Session unavailable.")
+    return None if principal.role == "owner" else json.loads(row["scope"])
+
+
+def check(db: sqlite3.Connection, principal: Principal, action: str, target: str) -> None:
+    scope = scope_for(db, principal)
+    if action != "read" and target == "CL01":
+        raise HTTPException(403, "Historical commission.")
+    if scope is None and action in OWNER_ACTIONS:
+        return
+    if principal.role == "operator":
+        if action == "read" and target in ("session", "desk", "receipt", "commands"):
+            return
+        if target in scope and (action == "read" or action in OPERATOR_ACTIONS):
+            return
+    raise HTTPException(403, "Access denied.")
 
 
 def require(request: Request, action: str, target: str) -> Principal:
@@ -131,31 +230,26 @@ def require(request: Request, action: str, target: str) -> Principal:
     proofs = request.headers.getlist("X-TUS-Proof")
     proof = proofs[0] if len(proofs) == 1 else ""
     with access_db(request.app.state.home) as db:
-        row = db.execute(
-            """SELECT id, owner_id FROM device
-               WHERE session_digest = ? AND revoked_at IS NULL AND expires_at > ?""",
-            (_session_digest(cookie, proof), _now()),
-        ).fetchone()
-        principal = Principal(row["owner_id"], "owner", row["id"]) if row else None
-        needs_csrf = request.method not in SAFE_METHODS
+        row = db.execute("SELECT id, role FROM device WHERE session_digest=?",
+                         (_session_digest(cookie, proof),)).fetchone()
+        principal = Principal(_actor(row), row["role"], row["id"]) if row else None
         csrf = request.headers.getlist("X-TUS-CSRF")
-        csrf_ok = len(csrf) == 1 and secrets.compare_digest(
-            csrf[0].encode("utf-8"), csrf_for(cookie).encode("ascii"),
-        )
-        if principal is None:
-            status = 401
-        elif action != "read":
-            status = 403
-        elif needs_csrf and not csrf_ok:
-            status = 403
-        else:
-            status = 200
+        status = 200
+        try:
+            if not principal:
+                raise HTTPException(401)
+            if request.method not in SAFE_METHODS and (
+                len(csrf) != 1 or not secrets.compare_digest(csrf[0].encode(), csrf_for(cookie).encode())
+            ):
+                raise HTTPException(403)
+            check(db, principal, action, target)
+        except HTTPException as exc:
+            status = exc.status_code
         record_audit(
             db, action, target, "granted" if status == 200 else "denied",
-            actor=principal.actor if principal else None,
-            device=principal.device if principal else None,
-            grant="owner-read" if status == 200 else None,
+            actor=principal.actor if principal else None, device=principal.device if principal else None,
+            grant=f"{principal.role}-{action}" if status == 200 else None,
         )
     if status != 200:
-        raise HTTPException(status_code=status, detail="Access denied.")
+        raise HTTPException(status, "Access denied.")
     return principal

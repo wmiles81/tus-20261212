@@ -174,3 +174,23 @@ def test_recommendation_needs_worker_identity(tmp_path, source, paired_client):
     with paired_client(tmp_path) as client:
         detail = client.get("/api/commissions/CL01").json()
         assert detail["recommendations"][0]["status"] == "unverified"
+
+
+def test_replacement_plate_requires_verified_recheck_of_same_candidate(tmp_path, source, paired_client):
+    import_cl01(tmp_path, source)
+    replacement = shutil.copytree(source, tmp_path / "replacement")
+    project = next(replacement.glob("*.fcproj"))
+    plate = replacement / "Performance-Media_v4/07A.mp4"
+    plate.write_bytes(b"replacement")
+    assert import_cl01(tmp_path, replacement) == "discrepancy"
+    project.unlink()
+    assert import_cl01(tmp_path, replacement) == "discrepancy"
+    with paired_client(tmp_path) as client:
+        detail = client.get("/api/commissions/CL01").json()
+        assert detail["changed"] == [] and detail["import_changed"] == ["07A"]
+    assert import_cl01(tmp_path, source) == "discrepancy"
+    shutil.copyfile(source / plate.relative_to(replacement), plate)
+    assert import_cl01(tmp_path, replacement) == "discrepancy"
+    shutil.copyfile(source / project.name, project)
+    assert import_cl01(tmp_path, replacement) == "updated"
+    assert read_cl01(tmp_path)["import_changed"] == []

@@ -269,11 +269,22 @@ def import_cl01(home: Path, source: Path) -> str:
 
             # A later missing file cannot resolve a previously observed mismatch.
             unresolved = set(prior.get("import_changed", prior["changed"])) if prior else set()
+            # A fallback observation is of the pinned original, not the candidate.
+            for item in result["evidence"]:
+                if item["id"] not in LINKED_MEDIA or project is None:
+                    continue
+                key = (item["id"], str(source))
+                if item["status"] == "changed":
+                    db.execute("INSERT OR IGNORE INTO cl01_mismatch VALUES (?, ?)", key)
+                elif item["status"] == "verified":
+                    db.execute("DELETE FROM cl01_mismatch WHERE asset_id=? AND source=?", key)
+            outstanding = {row[0] for row in db.execute("SELECT asset_id FROM cl01_mismatch")}
             result["import_changed"] = [
                 item["id"] for item in result["evidence"]
-                if item["status"] == "changed" or (
-                    item["id"] in unresolved and item["status"] != "verified"
-                )
+                if item["id"] in outstanding or item["status"] == "changed"
+                or (item["id"] in unresolved and (
+                    item["status"] != "verified" or (project is None and item["id"] in LINKED_MEDIA)
+                ))
             ]
             required_missing = set(result["missing"]) - CAMERA.keys()
             if pinned_index is None:

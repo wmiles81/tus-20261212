@@ -74,6 +74,42 @@ MIGRATIONS = (
             FOREIGN KEY (source_id, revision) REFERENCES cl01_revision(source_id, revision)
         )""",
     ),
+    (
+        "ALTER TABLE owner ADD COLUMN salt BLOB",
+        "ALTER TABLE owner ADD COLUMN verifier BLOB",
+        "ALTER TABLE owner ADD COLUMN failures INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE owner ADD COLUMN retry_at REAL NOT NULL DEFAULT 0",
+        "ALTER TABLE device ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'",
+        "ALTER TABLE device ADD COLUMN label TEXT NOT NULL DEFAULT 'local'",
+        "ALTER TABLE device ADD COLUMN scope TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE pair_challenge ADD COLUMN issuer TEXT REFERENCES device(id)",
+        "ALTER TABLE pair_challenge ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'",
+        "ALTER TABLE pair_challenge ADD COLUMN label TEXT NOT NULL DEFAULT 'local'",
+        "ALTER TABLE pair_challenge ADD COLUMN scope TEXT NOT NULL DEFAULT '[]'",
+        """CREATE TABLE cl01_mismatch (
+            asset_id TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(asset_id, source)
+        )""",
+        "CREATE TABLE project (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)",
+        """CREATE TABLE commission (
+            id TEXT PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES project(id),
+            brief TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL
+        )""",
+        """CREATE TABLE task (
+            commission_id TEXT NOT NULL REFERENCES commission(id), id TEXT NOT NULL,
+            resident TEXT NOT NULL, parent_id TEXT, deliverable TEXT NOT NULL,
+            PRIMARY KEY(commission_id, id),
+            FOREIGN KEY(commission_id, parent_id) REFERENCES task(commission_id, id)
+        )""",
+        """CREATE TABLE receipt (
+            request_id TEXT PRIMARY KEY, actor TEXT NOT NULL, device TEXT NOT NULL REFERENCES device(id),
+            digest TEXT NOT NULL, target TEXT NOT NULL, version INTEGER NOT NULL,
+            action TEXT NOT NULL, status TEXT NOT NULL, UNIQUE(target, version)
+        )""",
+        """CREATE TABLE history (
+            request_id TEXT PRIMARY KEY REFERENCES receipt(request_id), at TEXT NOT NULL,
+            payload TEXT NOT NULL
+        )""",
+    ),
 )
 
 
@@ -174,7 +210,7 @@ def migrate(db: sqlite3.Connection) -> None:
 def record_audit(
     db: sqlite3.Connection, action: str, target: str, outcome: str, *,
     actor: str | None = None, device: str | None = None,
-    revision: str | None = None, grant: str | None = None,
+    revision: str | None = None, grant: str | None = None, request_id: str | None = None,
 ) -> None:
     """Add audit metadata to the caller's transaction."""
     db.execute(
@@ -182,5 +218,5 @@ def record_audit(
            (at, actor, device, action, target, revision, request_id, grant_name, outcome)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (datetime.now(timezone.utc).isoformat(), actor, device, action, target, revision,
-         str(uuid4()), grant, outcome),
+         request_id or str(uuid4()), grant, outcome),
     )

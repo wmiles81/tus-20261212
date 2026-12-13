@@ -7,7 +7,7 @@ from pathlib import Path
 
 import uvicorn
 
-from .access import RecoveryRequired, issue_pair
+from .access import RecoveryRequired, issue_pair, set_passphrase
 from .app import HOST, PORT, create_app
 from .cl01 import import_cl01
 from .db import DEFAULT_HOME
@@ -18,6 +18,7 @@ def main() -> None:
     parser.add_argument("--home", type=Path, default=DEFAULT_HOME)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pair", help="Issue a one-time pairing code at a local terminal")
+    commands.add_parser("passphrase", help="Set the Owner confirmation passphrase offline")
     commands.add_parser("serve", help="Run the private loopback service")
     importer = commands.add_parser("import-cl01", help="Import the historical CL01 review")
     importer.add_argument("--source", type=Path, required=True)
@@ -35,6 +36,14 @@ def main() -> None:
             return
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             parser.error("Pairing requires a local terminal.")
+
+        if args.command == "passphrase":
+            recovery = getpass("Recovery secret: ")
+            phrase = getpass("New confirmation passphrase (at least 12 characters): ")
+            if phrase != getpass("Repeat passphrase: "):
+                parser.error("Passphrases differ.")
+            set_passphrase(args.home, recovery, phrase)
+            return
 
         try:
             code = issue_pair(args.home)

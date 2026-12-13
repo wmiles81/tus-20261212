@@ -11,7 +11,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .access import COOKIE, SAFE_METHODS, SESSION_SECONDS, access_db, csrf_for, redeem_pair, require
+from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, csrf_for, enroll, redeem_pair, require
+from .commands import detail, receipt, submit, summaries
+from .directory import directory
 from .db import connect, home_lock, migrate, record_audit
 from .evidence import PREVIEW_TYPES, commission_detail, read_preview
 
@@ -106,33 +108,64 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.post("/api/pair")
     def pair(body: PairBody, response: Response):
-        session, proof = redeem_pair(home, body.code)
+        session, proof, role = redeem_pair(home, body.code)
         response.set_cookie(
             COOKIE, session, httponly=True, samesite="strict", max_age=SESSION_SECONDS,
         )
-        return {"role": "owner", "proof": proof}
+        return {"role": role, "proof": proof}
 
     @app.get("/api/session")
     def session(request: Request):
         principal = require(request, "read", "session")
         return {**asdict(principal), "csrf": csrf_for(request.cookies[COOKIE])}
 
+    @app.post("/api/enroll")
+    def enroll_device(request: Request, body: dict):
+        principal = require(request, "enroll", "device")
+        return {"code": enroll(home, principal, body)}
+
+    @app.post("/api/commands")
+    def command(request: Request, body: dict):
+        principal = require(request, "read", "commands")
+        return submit(home, principal, body)
+
+    @app.get("/api/receipts/{request_id}")
+    def read_receipt(request: Request, request_id: str):
+        principal = require(request, "read", "receipt")
+        with access_db(home) as db:
+            try:
+                return receipt(db, principal, request_id)
+            except HTTPException:
+                denied("receipt.lookup", "receipt")
+                raise
+
+    @app.get("/api/directory")
+    def roster(request: Request):
+        require(request, "read", "directory")
+        with access_db(home) as db:
+            return directory(db)
+
     @app.get("/api/desk")
     def desk(request: Request):
-        require(request, "read", "desk")
+        principal = require(request, "read", "desk")
+        with access_db(home) as db:
+            rows = summaries(db, principal)
+        if principal.role == "operator":
+            return {"commissions": rows}
         record = commission_detail(home)
-        return {
-            "commissions": [{field: record[field] for field in ("id", "title", "status", "version")}],
-            "discovery": {"kdspy": "observed", "query": "unverified"},
-        }
+        rows.insert(0, {field: record[field] for field in ("id", "title", "status", "version")})
+        return {"commissions": rows, "discovery": {"kdspy": "observed", "query": "unverified"}}
 
     @app.get("/api/commissions/{commission_id}")
     def commission(request: Request, commission_id: str):
-        known = commission_id == "CL01"
-        require(request, "read", "CL01" if known else "unknown-commission")
+        known = commission_id == "CL01" or LIVE_ID.fullmatch(commission_id)
+        principal = require(request, "read", commission_id if known else "unknown-commission")
         if not known:
             raise HTTPException(404, "Commission not found.")
-        return commission_detail(home)
+        if commission_id == "CL01":
+            return commission_detail(home)
+        with access_db(home) as db:
+            return detail(db, principal, commission_id)
 
     @app.get("/api/evidence/{asset_id}")
     def evidence(request: Request, asset_id: str):

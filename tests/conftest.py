@@ -70,8 +70,10 @@ def paired_client(monkeypatch):
 
     terminal = Terminal()
     monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
-    def pair(home):
+    def pair(home, passphrase=None):
         code = access.issue_pair(home)
+        if passphrase:
+            access.set_passphrase(home, terminal.getvalue().split()[-1], passphrase)
         origin = "http://127.0.0.1:8765"
         client = TestClient(create_app(home), base_url=origin)
         result = client.post("/api/pair", json={"code": code}, headers={"Origin": origin})
@@ -83,12 +85,14 @@ def paired_client(monkeypatch):
 
 
 @pytest.fixture
-def owner(tmp_path, source, paired_client):
+def owner(tmp_path, source, paired_client, passphrase):
     from tus.cl01 import import_cl01
 
     home = tmp_path / "private"
     import_cl01(home, source)
-    with paired_client(home) as client:
+    with paired_client(home, passphrase) as client:
+        client.headers.update({"Origin": str(client.base_url).rstrip("/"),
+                               "X-TUS-CSRF": client.get("/api/session").json()["csrf"]})
         yield client
 
 
@@ -157,3 +161,61 @@ def desk_page(page: Page, tmp_path, source, monkeypatch, request):
             server.should_exit = True
             thread.join(timeout=10)
             assert not thread.is_alive()
+
+
+@pytest.fixture
+def passphrase():
+    return "synthetic local confirmation"
+
+
+@pytest.fixture
+def enroll(passphrase):
+    from fastapi.testclient import TestClient
+
+    def pair(owner, role, device, scope=None):
+        body = {"role": role, "device": device, "passphrase": passphrase,
+                "scope": scope if scope is not None else (["C1"] if role == "operator" else [])}
+        result = owner.post("/api/enroll", json=body)
+        assert result.is_success
+        client = TestClient(owner.app, base_url=str(owner.base_url), headers={"Origin": owner.headers["Origin"]})
+        code = {"code": result.json()["code"]}
+        paired = client.post("/api/pair", json=code)
+        assert paired.is_success and paired.json()["role"] == role
+        assert client.post("/api/pair", json=code).status_code == 403
+        client.headers["X-TUS-Proof"] = paired.json()["proof"]
+        client.headers["X-TUS-CSRF"] = client.get("/api/session").json()["csrf"]
+        return client
+
+    return pair
+
+
+@pytest.fixture
+def operator(enroll, owner):
+    return enroll(owner, "operator", "work-profile")
+
+
+@pytest.fixture
+def reopen_owner(owner):
+    from fastapi.testclient import TestClient
+    from tus.app import create_app
+
+    def reopen():
+        return TestClient(create_app(owner.app.state.home), base_url=str(owner.base_url),
+                          headers=owner.headers, cookies=owner.cookies)
+
+    return reopen
+
+
+@pytest.fixture
+def brief():
+    return {
+        "request_id": "first-brief", "action": "commission.create", "target": "C1", "version": 0,
+        "payload": {
+            "project": "Series research", "purpose": "Investigate five revenge books for older readers?",
+            "lead": "chief", "reviewer": "owner", "source_ids": ["owner-brief", "discovery-inventory"],
+            "deliverable": "recommendation", "cost_ceiling": 0,
+            "contributions": {"discovery": "Market evidence or gaps", "book-development": "One premise",
+                              "marketing": "Audience", "finance": "Evidence limits"},
+            "required_checks": ["sources", "forecast"],
+        },
+    }
