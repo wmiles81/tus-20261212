@@ -105,15 +105,17 @@ def _variant_statuses(variants, statuses):
 
 def commission_detail(home: Path) -> dict:
     record = read_cl01(home)
+    record.setdefault("import_changed", record["changed"])
+    import_status = {item["id"]: item["status"] for item in record["evidence"]}
     statuses = {item["id"]: _current_status(home, item) for item in record["evidence"]}
     project = statuses.get("project", "missing")
     statuses.setdefault("project", project)
 
     for status in ("missing", "changed", "unverified"):
         record[status] = [asset_id for asset_id, value in statuses.items() if value == status]
-    if record["changed"]:
+    if record["changed"] or record["import_changed"]:
         record["status"] = "discrepancy"
-    elif record["status"] != "unimported":
+    elif record["status"] not in {"unimported", "incomplete"}:
         required = set(LINKED_MEDIA) | set(REPORTS) | {"project"}
         if record["operator_work"]:
             required.add("index")
@@ -125,6 +127,7 @@ def commission_detail(home: Path) -> dict:
     for item in record["evidence"]:
         asset_id = item["id"]
         item.pop("logical_path", None)
+        item["import_status"] = import_status[asset_id]
         item["status"] = statuses[asset_id]
         item["url"] = (
             f"/api/evidence/{asset_id}"
@@ -138,13 +141,17 @@ def commission_detail(home: Path) -> dict:
     record["variant_status"] = _variant_statuses(record["variants"], statuses)
     if project != "verified":
         record["active_sequence"] = None
+    verified_workers = {c["evidence_id"] for c in record["credits"] if c["status"] == "verified"}
     for recommendation in record["recommendations"]:
-        variant_status = record["variant_status"].get("38", project)
+        variant_status = record["variant_status"].get("38", "unverified")
+        if recommendation["evidence_id"] not in verified_workers:
+            variant_status = "unverified"
         if recommendation["status"] == "verified":
             recommendation["status"] = variant_status
 
     record["filmcraft"] = {
         "status": project,
+        "import_status": import_status.get("project", "unverified"),
         "instructions": f"In FilmCraft, choose File → Open and select {PROJECT} on this Mac.",
     }
     record["read_only"] = True

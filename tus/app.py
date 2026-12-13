@@ -90,7 +90,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     def index():
         return FileResponse(web / "index.html", headers={
             "Content-Security-Policy": (
-                "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                "default-src 'self'; media-src blob:; object-src 'none'; base-uri 'none'; "
                 "frame-ancestors 'none'; form-action 'none'"
             ),
             "Referrer-Policy": "no-referrer",
@@ -106,11 +106,11 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.post("/api/pair")
     def pair(body: PairBody, response: Response):
-        session = redeem_pair(home, body.code)
+        session, proof = redeem_pair(home, body.code)
         response.set_cookie(
             COOKIE, session, httponly=True, samesite="strict", max_age=SESSION_SECONDS,
         )
-        return {"role": "owner"}
+        return {"role": "owner", "proof": proof}
 
     @app.get("/api/session")
     def session(request: Request):

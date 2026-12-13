@@ -94,7 +94,12 @@ def issue_pair(home: Path, *, recovery: str | None = None) -> str:
         return code
 
 
-def redeem_pair(home: Path, code: str) -> str:
+def _session_digest(cookie: str, proof: str) -> str:
+    # Bind the host-wide cookie to a separate origin-scoped capability.
+    return _digest(f"tus session {cookie}.{proof}")
+
+
+def redeem_pair(home: Path, code: str) -> tuple[str, str]:
     """Consume a challenge and revoke the previous device in one commit."""
     with access_db(home) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -104,15 +109,15 @@ def redeem_pair(home: Path, code: str) -> str:
             (_digest(code), now),
         ).rowcount
         if consumed:
-            session = _token()
+            session, proof = _token(), _token()
             device = _token()
             db.execute("UPDATE device SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
             db.execute(
                 "INSERT INTO device (id, owner_id, session_digest, expires_at) VALUES (?, ?, ?, ?)",
-                (device, OWNER, _digest(session), now + SESSION_SECONDS),
+                (device, OWNER, _session_digest(session, proof), now + SESSION_SECONDS),
             )
             record_audit(db, "pair", OWNER, "granted", actor=OWNER, device=device, grant="pair-code")
-            return session
+            return session, proof
         record_audit(db, "pair", OWNER, "denied")
     raise HTTPException(status_code=403, detail="Pairing code is invalid or expired.")
 
@@ -123,11 +128,13 @@ def csrf_for(session: str) -> str:
 
 def require(request: Request, action: str, target: str) -> Principal:
     cookie = request.cookies.get(COOKIE, "")
+    proofs = request.headers.getlist("X-TUS-Proof")
+    proof = proofs[0] if len(proofs) == 1 else ""
     with access_db(request.app.state.home) as db:
         row = db.execute(
             """SELECT id, owner_id FROM device
                WHERE session_digest = ? AND revoked_at IS NULL AND expires_at > ?""",
-            (_digest(cookie), _now()),
+            (_session_digest(cookie, proof), _now()),
         ).fetchone()
         principal = Principal(row["owner_id"], "owner", row["id"]) if row else None
         needs_csrf = request.method not in SAFE_METHODS

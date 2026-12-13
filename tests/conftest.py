@@ -55,7 +55,7 @@ def _media(source, path):
 
 
 @pytest.fixture
-def owner(tmp_path, source, monkeypatch):
+def paired_client(monkeypatch):
     from io import StringIO
     from types import SimpleNamespace
 
@@ -63,7 +63,6 @@ def owner(tmp_path, source, monkeypatch):
 
     from tus import access
     from tus.app import create_app
-    from tus.cl01 import import_cl01
 
     class Terminal(StringIO):
         def isatty(self):
@@ -71,21 +70,34 @@ def owner(tmp_path, source, monkeypatch):
 
     terminal = Terminal()
     monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
+    def pair(home):
+        code = access.issue_pair(home)
+        origin = "http://127.0.0.1:8765"
+        client = TestClient(create_app(home), base_url=origin)
+        result = client.post("/api/pair", json={"code": code}, headers={"Origin": origin})
+        assert result.status_code == 200
+        client.headers["X-TUS-Proof"] = result.json()["proof"]
+        return client
+
+    return pair
+
+
+@pytest.fixture
+def owner(tmp_path, source, paired_client):
+    from tus.cl01 import import_cl01
+
     home = tmp_path / "private"
     import_cl01(home, source)
-    code = access.issue_pair(home)
-    origin = "http://127.0.0.1:8765"
-    with TestClient(create_app(home), base_url=origin) as client:
-        assert client.post(
-            "/api/pair", json={"code": code}, headers={"Origin": origin},
-        ).status_code == 200
+    with paired_client(home) as client:
         yield client
 
 
 @pytest.fixture
-def desk_page(page: Page, tmp_path, source, monkeypatch):
+def desk_page(page: Page, tmp_path, source, monkeypatch, request):
     """Pair a real browser against a private, pre-imported loopback server."""
+    import shutil
     import socket
+    import wave
     import threading
     import time
     from io import StringIO
@@ -101,8 +113,19 @@ def desk_page(page: Page, tmp_path, source, monkeypatch):
     (source / "Perry-Performance-Review_v1.md").write_text(
         "Synthetic review by `/root/perry_nance`\nStart with Cast 1, A.\n"
     )
+    (source / "Della-Continuity_v1.md").write_text(
+        "# Continuity\n\nDella Roy `/root/perry_nance/della_roy`\n\n"
+        "No second cup appears. The floor remains outside the frame.\n"
+    )
+    with wave.open(str(source / "Voice-Auditions_v1/Cast1/L01_Claire_v1.wav"), "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.writeframes(bytes(1600))
     home = tmp_path / "desk"
     import_cl01(home, source)
+    if getattr(request, "param", None) == "mismatch":
+        replacement = shutil.copytree(source, tmp_path / "replacement")
+        next(replacement.glob("*Performance_v4.fcproj")).write_text("Changed project")
+        assert import_cl01(home, replacement) == "discrepancy"
     with monkeypatch.context() as patch:
         terminal = StringIO()
         patch.setattr(terminal, "isatty", lambda: True)

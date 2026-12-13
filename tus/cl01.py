@@ -223,7 +223,7 @@ def _record_credits(db, result, source):
         if asset_id == "Perry-Performance-Review" and report and b"Start with Cast 1, A." in report:
             result["recommendations"].append({
                 "name": name, "variant": "Cast 1 A", "evidence_id": asset_id,
-                "status": "verified" if "38" in result["variants"] else "unverified",
+                "status": "verified" if verified and "38" in result["variants"] else "unverified",
             })
 
 
@@ -267,11 +267,19 @@ def import_cl01(home: Path, source: Path) -> str:
                     dict(credit, status="unverified") for credit in prior["operator_work"]
                 ]
 
+            # A later missing file cannot resolve a previously observed mismatch.
+            unresolved = set(prior.get("import_changed", prior["changed"])) if prior else set()
+            result["import_changed"] = [
+                item["id"] for item in result["evidence"]
+                if item["status"] == "changed" or (
+                    item["id"] in unresolved and item["status"] != "verified"
+                )
+            ]
             required_missing = set(result["missing"]) - CAMERA.keys()
             if pinned_index is None:
                 required_missing.discard("index")
             result["status"] = "historical"
-            if result["changed"]:
+            if result["import_changed"]:
                 result["status"] = outcome = "discrepancy"
             elif required_missing:
                 result["status"] = outcome = "incomplete"

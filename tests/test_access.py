@@ -42,7 +42,16 @@ def test_pair_once(tmp_path):
         return c.post("/api/pair", json=body, headers={"Origin": site})
 
     assert pair("https://example.invalid").status_code == 403
-    assert pair(origin).status_code == 200
+    paired = pair(origin)
+    assert paired.status_code == 200
+    for path in ("/api/session", "/api/desk", "/api/commissions/CL01", "/api/evidence/07A"):
+        assert c.get(path).status_code == 401
+        assert c.get(path, headers={"X-TUS-Proof": "wrong"}).status_code == 401
+    proof = paired.json()["proof"]
+    assert len(proof) == 43 and proof != c.cookies["tus_session"]
+    with closing(connect(tmp_path)) as db:
+        assert proof not in "\n".join(db.iterdump())
+    c.headers["X-TUS-Proof"] = proof
     assert c.get("/api/session").json()["role"] == "owner"
     assert pair(origin).status_code == 403
 
@@ -82,6 +91,7 @@ def test_recovery_replaces_browser(tmp_path, pair_terminal):
     assert result.status_code == 200
     cookie = result.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
+    old.headers["X-TUS-Proof"] = result.json()["proof"]
     original = old.get("/api/session").json()
     assert set(original) == {"actor", "role", "device", "csrf"}
 
@@ -91,7 +101,10 @@ def test_recovery_replaces_browser(tmp_path, pair_terminal):
     replacement = issue_pair(tmp_path, recovery=recovery)
     assert pair_terminal.getvalue() == transcript
     assert old.get("/api/session").status_code == 200
-    assert new.post("/api/pair", json={"code": replacement}, headers=headers).status_code == 200
+    paired = new.post("/api/pair", json={"code": replacement}, headers=headers)
+    assert paired.status_code == 200
+    assert new.get("/api/session", headers={"X-TUS-Proof": result.json()["proof"]}).status_code == 401
+    new.headers["X-TUS-Proof"] = paired.json()["proof"]
     assert new.get("/api/session").json()["device"] != original["device"]
     assert old.get("/api/session").status_code == 401
 
@@ -114,7 +127,9 @@ def test_host_origin_csrf_and_unknown_action(tmp_path):
         "Host": "example.invalid", "Origin": ORIGIN,
     }).status_code == 403
     assert client.post("/api/pair", json={"code": code}).status_code == 403
-    assert client.post("/api/pair", json={"code": code}, headers={"Origin": ORIGIN}).status_code == 200
+    paired = client.post("/api/pair", json={"code": code}, headers={"Origin": ORIGIN})
+    assert paired.status_code == 200
+    client.headers["X-TUS-Proof"] = paired.json()["proof"]
     csrf = client.get("/api/session").json()["csrf"]
     assert client.post("/test-write", headers={"Origin": ORIGIN}).status_code == 403
     assert client.post(

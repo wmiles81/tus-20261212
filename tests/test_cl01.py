@@ -115,7 +115,7 @@ def test_operator_credit_retains_pin_and_flags_index_loss_and_replacement(tmp_pa
     assert evidence_metadata(tmp_path, "index") == original
 
 
-def test_changed_project_rechecks_only_previously_pinned_media(tmp_path, source):
+def test_changed_project_rechecks_only_previously_pinned_media(tmp_path, source, paired_client):
     original_plate = source / "Performance-Media_v4/07A.mp4"
     (source / "Performance-Media_v4/07B.mp4").unlink()
     assert import_cl01(tmp_path, source) == "incomplete"
@@ -134,3 +134,43 @@ def test_changed_project_rechecks_only_previously_pinned_media(tmp_path, source)
     assert row["unverified"] == ["07B"]
     assert evidence_metadata(tmp_path, "07A") == prior
     assert evidence_metadata(tmp_path, "07B") is None
+
+    with paired_client(tmp_path) as client:
+        detail = client.get("/api/commissions/CL01").json()
+        assert detail["filmcraft"]["status"] == "verified"
+        assert detail["import_changed"] == ["project", "07A"]
+        assert detail["changed"] == ["07A"]
+
+
+def test_failed_reimport_with_intact_original(tmp_path, source, paired_client):
+    assert import_cl01(tmp_path, source) == "created"
+    replacement = shutil.copytree(source, tmp_path / "replacement")
+    next(replacement.glob("*Performance_v4.fcproj")).write_text("Changed project")
+    assert import_cl01(tmp_path, replacement) == "discrepancy"
+    client = paired_client(tmp_path)
+    with client:
+        detail = client.get("/api/commissions/CL01").json()
+        assert detail["status"] == "discrepancy"
+        assert detail["import_changed"] == ["project"]
+        assert detail["changed"] == []
+        assert detail["filmcraft"]["status"] == "verified"
+        assert detail["filmcraft"]["import_status"] == "changed"
+        assert client.get("/api/desk").json()["commissions"][0]["status"] == "discrepancy"
+    next(replacement.glob("*Performance_v4.fcproj")).unlink()
+    assert import_cl01(tmp_path, replacement) == "discrepancy"
+    assert read_cl01(tmp_path)["import_changed"] == ["project"]
+    assert import_cl01(tmp_path, source) == "updated"
+    with client:
+        detail = client.get("/api/commissions/CL01").json()
+        assert detail["status"] == "historical"
+        assert detail["import_changed"] == []
+        assert detail["variant_status"]["38"] == "verified"
+
+
+def test_recommendation_needs_worker_identity(tmp_path, source, paired_client):
+    (source / "Perry-Performance-Review_v1.md").write_text("Start with Cast 1, A.")
+    import_cl01(tmp_path, source)
+    assert read_cl01(tmp_path)["recommendations"][0]["status"] == "unverified"
+    with paired_client(tmp_path) as client:
+        detail = client.get("/api/commissions/CL01").json()
+        assert detail["recommendations"][0]["status"] == "unverified"

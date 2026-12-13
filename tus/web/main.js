@@ -4,11 +4,20 @@ const pair = $("#pair");
 const error = $("#error");
 let session;
 let generation = 0;
+const proofKey = "tus-proof";
+const previews = new Set();
+
+function clearPreviews() {
+  for (const url of previews) URL.revokeObjectURL(url);
+  previews.clear();
+}
 
 async function request(path, options = {}) {
   const url = new URL(path, location.href);
   if (url.origin !== location.origin) throw new Error("Local requests only");
   const headers = new Headers(options.headers);
+  const proof = localStorage.getItem(proofKey);
+  if (proof && url.pathname !== "/api/pair") headers.set("X-TUS-Proof", proof);
   const method = (options.method || "GET").toUpperCase();
   if (session && !["GET", "HEAD", "OPTIONS"].includes(method)) {
     headers.set("X-TUS-CSRF", session.csrf);
@@ -29,6 +38,7 @@ export async function api(path, options = {}) {
 function showPair() {
   generation++;
   session = null;
+  clearPreviews();
   workspace.replaceChildren();
   $("#session").hidden = error.hidden = true;
   pair.hidden = false;
@@ -44,9 +54,10 @@ $("form").addEventListener("submit", async event => {
   const code = $("#code").value.trim();
   $("#code").value = "";
   try {
-    await api("/api/pair", {
+    const paired = await api("/api/pair", {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code}),
     });
+    localStorage.setItem(proofKey, paired.proof);
     await load();
   } catch (failure) {
     if (failure.status) {
@@ -85,7 +96,18 @@ function preview(asset, label) {
   media.addEventListener("error", () => {
     media.replaceWith(node("p", "Playback unavailable. Check the original on this Mac."));
   });
-  media.src = asset.url;
+  async function attach() {
+    try {
+      const blob = await (await request(asset.url)).blob();
+      if (!media.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      previews.add(url);
+      media.src = url;
+    } catch {
+      media.replaceWith(node("p", "Preview unavailable. Refresh to check the source."));
+    }
+  }
+  attach();
   figure.prepend(media);
   return figure;
 }
@@ -120,6 +142,10 @@ function feature(record, assets, review) {
 function gaps(record) {
   const section = node("section", node("h2", "Evidence to check"));
   section.className = "gaps";
+  for (const id of record.import_changed) {
+    const pin = record.evidence.find(item => item.id === id);
+    section.append(node("p", "Import mismatch · " + id + " · Current original " + pin.status));
+  }
   for (const status of ["changed", "missing", "unverified"]) {
     if (record[status].length) section.append(node("p", node("strong", status + " · "), record[status].join(", ")));
   }
@@ -132,9 +158,15 @@ function group(title, ...items) {
 }
 
 function mediaGroup(title, assets) {
-  const grid = node("div", ...assets.map(item => preview(item, item.id)));
+  const grid = node("div");
   grid.className = "grid";
-  return group(title, grid);
+  const detail = group(title, grid);
+  detail.addEventListener("toggle", () => {
+    if (detail.open && !grid.childElementCount) {
+      grid.append(...assets.map(item => preview(item, item.id)));
+    }
+  });
+  return detail;
 }
 
 function report(credit, asset) {
@@ -165,8 +197,10 @@ function report(credit, asset) {
 async function continuity(asset, text) {
   try {
     const contents = await (await request(asset.url)).text();
-    const finding = contents.split("\n").find(line => line.startsWith("**Neither v4 cut"));
-    if (finding) text.textContent = finding.replaceAll("**", "");
+    const finding = contents.split(/\r?\n/).map(line => line.trim()).find(line =>
+      !/^[#|[>]/.test(line) && !line.includes("/root/") && /\b(cups?|mugs?)\b/i.test(line));
+    text.textContent = finding ? finding.replaceAll("**", "")
+      : "Della’s report is verified. Open Della Roy under Resident reports for the full finding.";
   } catch {
     // Leave the unverified label if the original changed after the page loaded.
   }
@@ -177,7 +211,7 @@ function evidence(record, assets) {
   section.id = "evidence";
   section.tabIndex = -1;
   const film = record.filmcraft;
-  section.append(node("h3", "FilmCraft · " + film.status), node("p", film.instructions));
+  section.append(node("h3", "FilmCraft · Original " + film.status + " · Import " + film.import_status), node("p", film.instructions));
   if (record.active_sequence != null) {
     section.append(node("p", "Saved sequence " + record.active_sequence + " · " + record.variants[record.active_sequence]));
   }
@@ -229,13 +263,14 @@ function render(record, discovery) {
     nav.append(a);
   }
   document.title = route[index][1] + " · TUS";
+  clearPreviews();
   workspace.replaceChildren(nav);
   const review = index === route.length - 1;
   if (!index) nav.append(link("last-light", "Last Light"));
   if (!index || review) {
     const assets = Object.fromEntries(record.evidence.map(item => [item.id, item]));
     workspace.append(feature(record, assets, review));
-    if (record.missing.length || record.changed.length || record.unverified.length) workspace.append(gaps(record));
+    if (record.import_changed.length || record.missing.length || record.changed.length || record.unverified.length) workspace.append(gaps(record));
     if (review && record.evidence.length) workspace.append(evidence(record, assets));
     else if (!review) {
       workspace.append(node("section", node("h2", "Workplace"), "Last Light · Lamp House · Live activity unknown"),
