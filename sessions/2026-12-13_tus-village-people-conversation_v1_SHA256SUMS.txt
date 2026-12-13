@@ -1,0 +1,4 @@
+ec98febec1ee2d11fe86aefd2510c29fe757483a61db6bbc98d8b99b72164a8a  2026-12-13_tus-village-people-conversation_v1.md
+44c4336e997a475690c012fc018ac3b4951dfa6b90bbf379dd9c0f2c57a53cc6  2026-12-13_tus-village-people-conversation_v1_tools.csv
+5de489042e8fa4f51563905a82528b5b58c85b79ab0f9b3b44d086977f4cbe25  README.md
+fda9dc1942c70120dd1d5eaaa0b582d892271334be10aec0470889945cfd863e  2026-12-13_tus-village-people-conversation_v1_manifest.json
