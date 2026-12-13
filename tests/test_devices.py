@@ -229,3 +229,24 @@ def test_previous_release_backup(tmp_path):
     original = path.read_bytes()
     assert restore(saved, tmp_path / "fresh")["recovery_required"]
     assert path.read_bytes() == original
+
+
+def test_preview_revoked_during_read_records_denial(pair, monkeypatch):
+    from tus import app
+
+    phone = pair.redeem(pair.issue().json()["code"])[1]
+    device = session(phone)["device"]
+    read_preview = app.read_preview
+
+    def race(home, asset_id):
+        result = read_preview(home, asset_id)
+        pair.send("device.revoke", device)
+        return result
+
+    monkeypatch.setattr(app, "read_preview", race)
+    assert phone.get("/api/evidence/07A").status_code == 403
+    with access.access_db(pair.home) as db:
+        rows = db.execute("""SELECT outcome FROM audit WHERE actor=? AND device=?
+                             AND action='read' AND target='evidence-preview' ORDER BY id""",
+                          (access.OWNER, device))
+        assert [row[0] for row in rows] == ["granted", "denied"]

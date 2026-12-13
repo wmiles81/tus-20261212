@@ -1,7 +1,7 @@
 """The loopback-only local service."""
 
 import re
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -70,6 +70,17 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             record_audit(db, action, target, "denied", actor=principal.actor if principal else None,
                          device=principal.device if principal else None)
 
+    @contextmanager
+    def audited_read(principal, target, action="read"):
+        try:
+            with access_db(home) as db:
+                yield db
+        except HTTPException as exc:
+            # Close any read transaction before writing a separate denial.
+            if exc.status_code in (401, 403) or action == "receipt.lookup":
+                denied(action, target, principal)
+            raise
+
     @app.middleware("http")
     async def local_boundary(request: Request, call_next):
         if request.headers.getlist("Host") != [authority]:
@@ -122,13 +133,13 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.get("/api/session")
     def session(request: Request):
         principal = require(request, "read", "session")
-        with access_db(home) as db:
+        with audited_read(principal, "session") as db:
             return {**session_view(db, principal), "csrf": csrf_for(request.cookies[COOKIE])}
 
     @app.get("/api/devices")
     def devices(request: Request):
         principal = require(request, "enroll", "device")
-        with access_db(home) as db:
+        with audited_read(principal, "device", "enroll") as db:
             db.execute("BEGIN")
             return inventory(db, principal)
 
@@ -150,19 +161,15 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.get("/api/receipts/{request_id}")
     def read_receipt(request: Request, request_id: str):
         principal = require(request, "read", "receipt")
-        with access_db(home) as db:
-            try:
-                return receipt(db, principal, request_id)
-            except HTTPException:
-                denied("receipt.lookup", "receipt", principal)
-                raise
+        with audited_read(principal, "receipt", "receipt.lookup") as db:
+            return receipt(db, principal, request_id)
 
     @app.get("/api/agents")
     def read_agents(request: Request, commission: str | None = None):
         if commission is not None and not LIVE_ID.fullmatch(commission):
             raise HTTPException(422, "Invalid commission.")
         principal = require(request, "read", commission or "desk")
-        with access_db(home) as db:
+        with audited_read(principal, commission or "desk") as db:
             return agents(db, principal, commission)
 
     @app.post("/api/commissions/{commission_id}/evidence")
@@ -181,7 +188,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         if not LIVE_ID.fullmatch(commission_id):
             raise HTTPException(404, "Commission unavailable.")
         principal = require(request, "read", commission_id)
-        with access_db(home) as db:
+        with audited_read(principal, commission_id) as db:
             content = download(db, principal, commission_id, key)
         return Response(content, media_type="application/octet-stream",
                         headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment"})
@@ -189,7 +196,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.get("/api/directory")
     def roster(request: Request):
         principal = require(request, "read", "directory")
-        with access_db(home) as db:
+        with audited_read(principal, "directory") as db:
             db.execute("BEGIN")
             check(db, principal, "read", "directory")
             return directory(db)
@@ -197,7 +204,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.get("/api/desk")
     def desk(request: Request):
         principal = require(request, "read", "desk")
-        with access_db(home) as db:
+        with audited_read(principal, "desk") as db:
             db.execute("BEGIN")
             rows = summaries(db, principal)
             restricted = scope_for(db, principal) is not None
@@ -217,7 +224,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             raise HTTPException(404, "Commission not found.")
         if commission_id == "CL01":
             return commission_detail(home)
-        with access_db(home) as db:
+        with audited_read(principal, commission_id) as db:
             return detail(db, principal, commission_id)
 
     @app.get("/api/evidence/{asset_id}")
@@ -231,7 +238,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             raise HTTPException(409, "Evidence differs from the verified original.")
         if status != "verified":
             raise HTTPException(404, "Evidence preview is unavailable.")
-        with access_db(home) as db:
+        with audited_read(principal, "evidence-preview") as db:
             check(db, principal, "read", "evidence-preview")
         return _preview_response(content, media_type, request.headers.get("Range"))
 
