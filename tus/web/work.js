@@ -81,9 +81,14 @@ function confirm(row, action, payload, label, effect) {
     styled("div", "controls", button("Go back", () => dialog.close()),
       button(label, () => { dialog.close(); command(row, action, payload); }, true)));
   dialog.setAttribute("aria-label", label);
+  // Start at the revision and effect even when the buttons are below the fold.
+  const heading = dialog.querySelector("h2");
+  heading.tabIndex = -1;
+  heading.autofocus = true;
   dialog.onclose = () => dialog.remove();
   workspace.append(dialog);
   dialog.showModal();
+  dialog.scrollTop = 0;
 }
 
 function submission(id, candidate, attempts) {
@@ -291,6 +296,7 @@ export async function routeWork(target, rows, historical, created) {
     document.title = (titles[target] || "Executive Desk") + " · TUS";
   }
   nav.classList.add("destinations");
+  if (!historical) nav.setAttribute("aria-label", "Desk destinations");
   if (owner() && !session.scope) nav.append(link("county", "County"));
   if (can("commission.create")) nav.append(link("new", "New commission"));
   if (can("management")) nav.append(link("opportunities", "Opportunities"), link("management", "Management"));

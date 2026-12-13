@@ -1,0 +1,46 @@
+/* Cover private content, including open dialogs, until the returning session checks out. */
+:root[data-suspended] body > :not(#error, #cover) { display: none; }
+:root:not([data-suspended]) #cover { display: none; }
+#cover { padding-block: 20vh 2rem; text-align: center; }
+#cover strong { display: block; font: bold 2rem var(--serif); }
+button, .action, legend, input, pre, select { max-width: 100%; }
+button, .action, summary, nav a { min-height: 44px; }
+nav a { display: inline-flex; align-items: center; }
+dialog { max-height: 90vh; max-height: 90dvh; overflow: auto; }
+dialog h2:focus { outline: none; }
+:focus-visible { scroll-margin-block: 12px; }
+
+@media (max-width: 820px) {
+  .wrap { width: calc(100% - 32px); }
+  .bar, .brand { gap: 12px; }
+  .brand span { flex: none; padding-right: 12px; }
+  nav.destinations { gap: 4px 18px; padding-block: 12px; }
+  nav button { margin-left: 0; }
+  #workspace form, dialog, #notice, #workspace .gaps { padding: 16px; }
+  #workspace form label { font-size: 1rem; }
+  fieldset { padding-inline: 10px; margin-inline: 0; }
+  .branch { padding-left: 12px; }
+  .file pre, code { padding: 10px; }
+  input, textarea, select { padding: 10px; }
+  #workspace input[type=checkbox] { margin-inline: 0; }
+  .controls, .metrics { gap: 12px; }
+  button, .action { padding: .4em 14px; }
+  .action { gap: 6px; }
+  .action span { align-self: center; }
+  .metrics strong { padding-right: 12px; }
+}
+
+@media (max-width: 510px) {
+  h1, form h1 { font-size: 2rem; letter-spacing: -.035em; }
+  h2 { font-size: 1.45rem; }
+  .brand { font-size: 1.05rem; }
+  .brand span { font-size: 1.65rem; }
+  .eyebrow { letter-spacing: .08em; }
+  #pair form { padding: 16px; }
+  .cover { gap: 8px; padding-inline: 12px; }
+  .metrics { display: grid; }
+  .metrics strong { padding: 0; border: none; }
+  dialog { width: calc(100% - 32px); }
+  dialog .controls { display: grid; }
+  .controls button { width: 100%; }
+}

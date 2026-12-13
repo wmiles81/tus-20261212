@@ -133,13 +133,17 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/{module}.js")
     def script(module: str):
-        if module not in {"main", "work", "agents", "operator", "management", "impact"}:
+        if module not in {"main", "work", "agents", "operator", "management", "impact", "resume"}:
             raise HTTPException(404, "Unknown module.")
         return FileResponse(web / f"{module}.js", media_type="text/javascript")
 
     @app.get("/desk.css")
     def stylesheet():
         return FileResponse(web / "desk.css", media_type="text/css")
+
+    @app.get("/mobile.css")
+    def mobile_stylesheet():
+        return FileResponse(web / "mobile.css", media_type="text/css")
 
     @app.post("/api/pair")
     def pair(body: PairBody, response: Response, request: Request):

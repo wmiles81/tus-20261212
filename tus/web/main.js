@@ -1,3 +1,5 @@
+import {installLifecycle, resume} from "./resume.js";
+
 const $ = selector => document.querySelector(selector);
 const workspace = $("#workspace");
 const pair = $("#pair");
@@ -12,6 +14,12 @@ if (privateDesk) {
   pair.querySelector("h1 + p").textContent =
     "Use a code from Access on an enrolled management device within five minutes. Keep terminal and recovery codes on Coltrane.";
   pair.querySelector(".muted").textContent = "Pair this app and each browser profile separately.";
+}
+
+export function previewURL(blob) {
+  const url = URL.createObjectURL(blob);
+  previews.add(url);
+  return url;
 }
 
 function clearPreviews() {
@@ -57,6 +65,20 @@ function clearPrivateView() {
   $("#session").hidden = notice.hidden = true;
 }
 
+const root = document.documentElement;
+let suspended = false;
+
+export function suspend() {
+  suspended = true;
+  generation++;
+  root.setAttribute("data-suspended", "");
+  document.title = "Executive Desk · TUS";
+  workspace.querySelector("dialog[open]")?.close();
+  for (const media of workspace.querySelectorAll("video, audio")) media.pause();
+  clearPreviews();
+  lockCommands();
+}
+
 function showPair() {
   generation++;
   permission = null;
@@ -65,6 +87,7 @@ function showPair() {
   error.hidden = true;
   pair.hidden = false;
   document.title = "Pair browser · TUS";
+  if (!suspended) root.removeAttribute("data-suspended");
   $("#code").focus();
 }
 
@@ -122,9 +145,7 @@ function preview(asset, label) {
     try {
       const blob = await (await request(asset.url)).blob();
       if (!media.isConnected) return;
-      const url = URL.createObjectURL(blob);
-      previews.add(url);
-      media.src = url;
+      media.src = previewURL(blob);
     } catch {
       media.replaceWith(node("p", "Preview unavailable. Refresh to check the source."));
     }
@@ -338,7 +359,7 @@ function holdDispatch(reason) {
 
 function lockCommands() {
   for (const button of workspace.querySelectorAll("button[data-command]")) {
-    button.disabled = sending || !error.hidden || !navigator.onLine || Boolean(permission?.stale);
+    button.disabled = suspended || sending || !error.hidden || !navigator.onLine || Boolean(permission?.stale);
   }
 }
 
@@ -356,6 +377,16 @@ export function post(path, body) {
 
 // Keep only the lookup key across reloads. A reconnect never sends a command.
 const pendingKey = () => "tus-receipt-" + session.device;
+function pendingIds() {
+  const prefix = pendingKey() + "-pending-";
+  // Upgrade an in-flight lookup from a pre-mobile tab without replaying its write.
+  const legacy = sessionStorage.getItem(pendingKey());
+  if (legacy) {
+    localStorage.setItem(prefix + legacy, legacy);
+    sessionStorage.removeItem(pendingKey());
+  }
+  return Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+}
 let created;
 function recorded(row) {
   if (row.action === "commission.create") created = row.target;
@@ -363,7 +394,7 @@ function recorded(row) {
 }
 
 function unresolvedReceipt(key) {
-  const id = sessionStorage.getItem(key);
+  const id = localStorage.getItem(key);
   const result = node("span", "Access changed. Outcome unknown. Check with the Owner before retrying.");
   const check = button("Check receipt", async () => {
     check.disabled = true;
@@ -371,6 +402,7 @@ function unresolvedReceipt(key) {
       const row = await api("/api/receipts/" + encodeURIComponent(id));
       if (!check.isConnected) return;
       sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
       result.textContent = [row.target, row.action, row.status, "v" + row.version].join(" · ");
       check.remove();
     } catch (failure) {
@@ -382,54 +414,62 @@ function unresolvedReceipt(key) {
   return node("p", result, " · Receipt " + id + " ", check);
 }
 
-async function reconcile() {
-  const key = pendingKey();
-  const id = sessionStorage.getItem(key);
-  if (!id || sending) return;
+async function reconcile(id, current) {
+  const key = pendingKey() + "-pending-" + id;
   announce(node("strong", "Outcome unknown"), " · Checking receipt " + id);
   try {
-    message = recorded(await api("/api/receipts/" + encodeURIComponent(id)));
+    const row = await api("/api/receipts/" + encodeURIComponent(id));
+    if (current !== generation) return;
+    message = recorded(row);
   } catch (failure) {
+    if (current !== generation) return;
     if (failure.status === 403) {
-      // Keep each denied lookup separate from the next command, even after a reload.
-      sessionStorage.setItem(key + "-unresolved-" + id, id);
-      sessionStorage.removeItem(key);
+      // Retain a separate, manual lookup for each temporarily restricted receipt.
+      const denied = pendingKey() + "-unresolved-" + id;
+      localStorage.setItem(denied, id);
+      sessionStorage.setItem(denied, id);
+      localStorage.removeItem(key);
       return;
     }
     if (failure.status !== 404) throw failure;
     message = "No receipt found for " + id + ". Check the latest history before making a fresh choice.";
   }
-  sessionStorage.removeItem(key);
+  localStorage.removeItem(key);
 }
 
 export async function command(row, action, payload, files = [], options = {}) {
-  if (sending || !session || !error.hidden || !navigator.onLine || permission?.stale) return;
-  const key = pendingKey();
+  if (suspended || sending || !session || !error.hidden || !navigator.onLine || permission?.stale) return;
+  const device = pendingKey();
   const request_id = crypto.randomUUID();
+  const key = device + "-pending-" + request_id;
+  const current = generation;
   sending = true;
   notice.hidden = true;
   lockCommands();
   try {
     for (const file of files) {
+      if (current !== generation || !navigator.onLine || !error.hidden) return;
       const query = new URLSearchParams({name: file.name, attempt: payload.attempt});
       const stored = await api("/api/commissions/" + row.id + "/evidence?" + query,
         {method: "POST", body: file});
       payload.evidence.push(stored.id);
     }
     if (!navigator.onLine || !error.hidden) return disconnected();
-    if (permission?.stale) return;
+    if (current !== generation || permission?.stale) return;
     const body = {request_id, action, payload, target: row.id, version: row.version};
     if (options.passphrase) {
       await post("/api/confirm", {command: body, passphrase: options.passphrase});
-      if (!session || key !== pendingKey() || !navigator.onLine || !error.hidden) return;
+      if (current !== generation || !session || device !== pendingKey() || !navigator.onLine || !error.hidden) return;
     }
-    sessionStorage.setItem(key, request_id);
+    localStorage.setItem(key, request_id);
     const result = await post("/api/commands", body);
+    if (!session || device !== pendingKey()) return;
     message = recorded(result);
   } catch (failure) {
+    if (!session || device !== pendingKey()) return;
     if (!failure.status || failure.status >= 500) {
       disconnected();
-      if (sessionStorage.getItem(key)) {
+      if (localStorage.getItem(key)) {
         announce(node("strong", "Outcome unknown"), " · Receipt " + request_id);
         sending = false;
         return load();
@@ -437,7 +477,7 @@ export async function command(row, action, payload, files = [], options = {}) {
       return announce("Unable to prepare the command. Check storage and connectivity.");
     }
     if (failure.status !== 409) {
-      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
       if (session) announce(failure.message);
       return;
     }
@@ -446,14 +486,17 @@ export async function command(row, action, payload, files = [], options = {}) {
     sending = false;
     if (!message) lockCommands();
   }
-  sessionStorage.removeItem(key);
+  localStorage.removeItem(key);
+  if (suspended) return;
   if (options.stay) return load();
   if (action === "commission.create" && !created) return load();
   if (location.hash === "#" + row.id) await load();
   else location.hash = row.id;
 }
 
-async function load() {
+export async function load(requestId = null, returning = false) {
+  if (document.hidden || (suspended && !returning)) return;
+  suspended = false;
   const current = ++generation;
   permission = null;
   try {
@@ -462,7 +505,16 @@ async function load() {
     if (session && (principal.device !== session.device || principal.version !== session.version)) clearPrivateView();
     session = principal;
     pair.hidden = true;
-    await reconcile();
+    if (!sending) {
+      const ids = pendingIds();
+      // Only prioritize an ID already owned by this paired device.
+      const index = ids.indexOf(requestId);
+      if (index > 0) [ids[0], ids[index]] = [ids[index], ids[0]];
+      for (const id of ids) {
+        await reconcile(id, current);
+        if (current !== generation) return;
+      }
+    }
     const desk = await api("/api/desk");
     const work = await import("./work.js");
     if (current !== generation) return;
@@ -493,13 +545,14 @@ async function load() {
     $("#verified").textContent = "Last verified " + new Date().toLocaleString();
     $("#connection").textContent = privateDesk ? "Connected · " + location.origin : "Connected";
     $("#session").hidden = false;
+    root.removeAttribute("data-suspended");
     error.hidden = notice.hidden = true;
     if (!historical) {
       $("#content").focus();
       window.scrollTo(0, 0);
     }
     const prefix = pendingKey() + "-unresolved-";
-    const unresolved = Object.keys(sessionStorage).filter(k => k.startsWith(prefix));
+    const unresolved = Object.keys(localStorage).filter(k => k.startsWith(prefix));
     if (message || unresolved.length) announce(message, ...unresolved.map(unresolvedReceipt));
     message = "";
     lockCommands();
@@ -508,7 +561,7 @@ async function load() {
   }
 }
 
-$("#error button").onclick = load;
+$("#error button").onclick = () => resume();
 $(".skip").onclick = event => {
   event.preventDefault();
   $("#content").focus();
@@ -519,11 +572,12 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("offline", disconnected);
 window.addEventListener("online", () => {
-  if (session && sessionStorage.getItem(pendingKey()) && !sending) load();
+  if (suspended) return;
+  if (root.hasAttribute("data-suspended") || (session && !sending && pendingIds().length)) resume();
 });
 let beat = 0;
 async function heartbeat() {
-  if (!session || !error.hidden || document.hidden) return;
+  if (suspended || !session || !error.hidden || document.hidden) return;
   const current = generation, token = ++beat;
   const watching = permission;
   try {
@@ -540,8 +594,8 @@ async function heartbeat() {
 }
 setInterval(heartbeat, 15000);
 window.addEventListener("focus", heartbeat);
-document.addEventListener("visibilitychange", heartbeat);
-load();
+installLifecycle();
+resume();
 
 export function styled(tag, className, ...children) {
   return Object.assign(node(tag, ...children), {className});
@@ -558,6 +612,7 @@ export function form(label, submit, ...fields) {
   const save = button(label, null, true);
   save.type = "submit";
   const element = node("form", ...fields, save);
+  element.autocomplete = "off";
   element.onsubmit = event => {
     event.preventDefault();
     if (!save.disabled) submit(new FormData(element), element);

@@ -1,4 +1,4 @@
-import {api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
+import {previewURL, api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
 
 export const names = {
   "perry-nance": "Perry Nance", "roz-fine": "Roz Fine", "kit-varela": "Kit Varela",
@@ -15,6 +15,7 @@ export function files(id, manifest) {
   const list = node("div");
   for (const file of manifest) {
     const result = node("small");
+    result.setAttribute("role", "status");
     const open = button(file.name, async () => {
       result.textContent = "Verifying…";
       try {
@@ -25,7 +26,8 @@ export function files(id, manifest) {
           result.append(node("pre", await blob.text()));
         }
         const save = node("a", "Save file");
-        save.href = URL.createObjectURL(blob);
+        if (!result.isConnected) return;
+        save.href = previewURL(blob);
         save.download = file.name;
         result.append(save);
         setTimeout(() => { URL.revokeObjectURL(save.href); save.remove(); }, 60000);
@@ -45,6 +47,7 @@ export function timestamp(value) {
 function worker(a, children, lookup) {
   const summary = node("summary", node("span", names[a.resident]), " · " + a.commission_id +
     " / Attempt " + a.number + " · ", node("strong", a.status));
+  if (a.status === "unknown") summary.append(" · Missed check-in");
   if (a.freshness) summary.append(" · ", styled("span", "warning", a.freshness));
   if (!a.current) summary.append(" · Archived");
   if (a.needs_interruption) summary.append(" · Awaiting stop acknowledgment");
