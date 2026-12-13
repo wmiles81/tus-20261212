@@ -238,3 +238,96 @@ def test_two_receipts_on_restart(phone, run, brief):
     for request_id in posts:
         expect(fresh.locator("#notice")).to_contain_text(request_id)
     assert fresh.evaluate("Object.keys(localStorage)") == ["tus-proof"]
+
+
+def test_double_resume(drop_reply, phone, run, passphrase):
+    drop_reply.confirm_approval()
+    expect(phone.locator("#notice")).to_contain_text("Checking receipt")
+    phone.unroute("**/api/receipts/*")
+    for _ in range(2):
+        phone.evaluate("window.TUS.resume(null)")
+        expect(phone.locator("#notice")).to_be_visible()
+        expect(phone.locator("#notice")).to_contain_text("accepted")
+    change_browser(run.owner, passphrase, "device.set", scope=["C1"], ceiling=["read"])
+    phone.evaluate("window.TUS.resume(null)")
+    expect(phone.locator("#notice")).to_be_empty()
+
+
+def test_second_tab_before_commit(ready, phone):
+    from test_work_ui import approve
+
+    held = []
+    phone.route("**/api/commands", lambda route: held.append(route))
+    with phone.expect_request("**/api/commands") as command:
+        approve(phone)
+    request_id = command.value.post_data_json["request_id"]
+    other = phone.context.new_page()
+    with other.expect_response("**/api/receipts/*") as lookup:
+        other.goto(phone.url)
+    assert lookup.value.status == 404
+    expect(other.locator("#session")).to_be_visible()
+    retained = other.evaluate(
+        "id => Object.values(localStorage).includes(id)", request_id)
+    other.close()
+    assert held[0].fetch().ok
+    held[0].abort()
+    assert retained
+    expect(phone.locator("#notice")).to_contain_text("accepted")
+    expect(phone.locator("#notice")).to_contain_text(request_id)
+    assert len(held) == len(ready.read()["decisions"]) == 1
+
+
+@pytest.mark.parametrize("width,exit_mode", [
+    pytest.param(360, "suspend", marks=pytest.mark.browser_context_args(has_touch=True, is_mobile=True)),
+    pytest.param(360, "revoke", marks=pytest.mark.browser_context_args(has_touch=True, is_mobile=True)),
+    (1280, "navigate"),
+])
+def test_inline_files(phone, run, passphrase, width, exit_mode):
+    import base64
+    import io
+    import wave
+
+    phone.set_viewport_size({"width": width, "height": 800})
+    run.start()
+    run.start("discovery")
+    attempt = next(a["id"] for a in run.read()["attempts"] if a["task"] == "discovery")
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as stream:
+        stream.setparams((1, 1, 8000, 0, "NONE", ""))
+        stream.writeframes(bytes([128]) * 800)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" onload="window.ran=true"/>'
+    files = [("demo.wav", audio.getvalue()), ("frame.png", png), ("attack.svg", svg), ("fake.png", svg)]
+    ids = [run.upload(attempt, name, data).json()["id"] for name, data in files]
+    assert run.send("attempt.return", task="discovery", evidence=ids).is_success
+    button(phone, "Agents").first.click()
+    for name in ("Chief of Staff", "Discovery", "return ·"):
+        phone.locator("summary").filter(has_text=name).first.press("Enter")
+    phone.evaluate("""() => {
+        window.revoked = [];
+        const revoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = url => { window.revoked.push(url); revoke(url); };
+    }""")
+    button(phone, "demo.wav").press("Enter")
+    audio_control = phone.get_by_label("demo.wav", exact=True)
+    expect(audio_control).to_be_visible()
+    phone.wait_for_function("document.querySelector('audio[controls]')?.duration > 0")
+    url = audio_control.get_attribute("src")
+    button(phone, "frame.png").press("Enter")
+    expect(phone.get_by_role("img", name="frame.png")).to_be_visible()
+    for name in ("attack.svg", "fake.png"):
+        button(phone, name).press("Enter")
+        expect(button(phone, name).locator("..")).to_contain_text("trusted desktop")
+    assert not phone.evaluate("window.ran")
+    fits(phone)
+    expect(phone.locator(".file a:visible")).to_have_count(4 if width == 1280 else 0)
+    if exit_mode == "suspend":
+        phone.evaluate("window.TUS.suspend()")
+    elif exit_mode == "revoke":
+        change_browser(run.owner, passphrase, "device.revoke")
+        phone.evaluate("window.TUS.resume(null)")
+        expect(phone.locator("#pair")).to_be_visible()
+    else:
+        phone.get_by_role("link", name="Executive Desk", exact=True).click()
+    expect(audio_control).to_have_count(0)
+    assert phone.evaluate("src => window.revoked.includes(src)", url)

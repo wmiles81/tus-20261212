@@ -8,6 +8,7 @@ let session;
 let generation = 0;
 const proofKey = "tus-proof";
 const previews = new Set();
+const recoveredReceipts = new Map();
 const privateDesk = location.protocol === "https:";
 if (privateDesk) {
   pair.querySelector("form h1").textContent = "Pair this device";
@@ -21,6 +22,10 @@ export function previewURL(blob) {
   const url = URL.createObjectURL(blob);
   previews.add(url);
   return url;
+}
+
+export function releasePreview(url) {
+  if (previews.delete(url)) URL.revokeObjectURL(url);
 }
 
 function clearPreviews() {
@@ -58,6 +63,7 @@ export async function api(path, options = {}) {
 }
 
 function clearPrivateView() {
+  recoveredReceipts.clear();
   clearPreviews();
   workspace.replaceChildren();
   message = "";
@@ -77,6 +83,7 @@ export function suspend() {
   document.title = "Executive Desk · TUS";
   workspace.querySelector("dialog[open]")?.close();
   for (const media of workspace.querySelectorAll("video, audio")) media.pause();
+  workspace.querySelectorAll(".file [role=status]").forEach(panel => panel.replaceChildren());
   clearPreviews();
   lockCommands();
 }
@@ -146,7 +153,7 @@ function preview(asset, label) {
   async function attach() {
     try {
       const blob = await (await request(asset.url)).blob();
-      if (!media.isConnected) return;
+      if (suspended || !media.isConnected) return;
       media.src = previewURL(blob);
     } catch {
       media.replaceWith(node("p", "Preview unavailable. Refresh to check the source."));
@@ -434,7 +441,8 @@ async function reconcile(id, current) {
       return;
     }
     if (failure.status !== 404) throw failure;
-    return {key, text: "No receipt found for " + id + ". Check the latest history before making a fresh choice."};
+    // Another tab may still have this POST in flight. A miss is not a final outcome.
+    return {text: "Outcome unknown · Receipt " + id + " not yet found. Refresh to check again before retrying."};
   }
 }
 
@@ -556,10 +564,25 @@ export async function load(requestId = null, returning = false) {
     }
     const prefix = pendingKey() + "-unresolved-";
     const unresolved = Object.keys(localStorage).filter(k => k.startsWith(prefix));
-    if (message || recovered.length || unresolved.length) {
-      announce(message, ...recovered.map(outcome => node("p", outcome.text)), ...unresolved.map(unresolvedReceipt));
+    // A second native foreground check may follow recovery behind the privacy cover.
+    // Keep confirmed notices in this view only, until dismissed or access changes.
+    const pending = [];
+    for (const {key, text} of recovered) {
+      if (key) recoveredReceipts.set(key, text);
+      else pending.push(node("p", text));
+    }
+    if (message || pending.length || recoveredReceipts.size || unresolved.length) {
+      const results = Array.from(recoveredReceipts, ([key, text]) => {
+        const result = node("p", text, " ", button("Dismiss receipt", () => {
+          recoveredReceipts.delete(key);
+          result.remove();
+          if (!notice.textContent) notice.hidden = true;
+        }));
+        return result;
+      });
+      announce(message, ...results, ...pending, ...unresolved.map(unresolvedReceipt));
       // A failed second lookup or interrupted Desk load must leave the whole batch recoverable.
-      for (const {key} of recovered) localStorage.removeItem(key);
+      for (const {key} of recovered) if (key) localStorage.removeItem(key);
     }
     message = "";
     lockCommands();

@@ -1,4 +1,4 @@
-import {previewURL, api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
+import {previewURL, releasePreview, api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
 
 export const names = {
   "perry-nance": "Perry Nance", "roz-fine": "Roz Fine", "kit-varela": "Kit Varela",
@@ -11,28 +11,87 @@ export function agentsButton(id) {
   return button("Agents", () => { location.hash = "agents" + (id ? "/" + id : ""); });
 }
 
+const playback = new Map([
+  ["wav", "audio/wav"], ["mp3", "audio/mpeg"], ["m4a", "audio/mp4"], ["ogg", "audio/ogg"],
+  ["mp4", "video/mp4"], ["mov", "video/quicktime"], ["webm", "video/webm"],
+]);
+const unavailable = "Inline preview unavailable. On a trusted desktop, open this file in Agents, " +
+  "save it and inspect it with an appropriate viewer.";
+
+async function inlineFile(panel, name, blob) {
+  const extension = name.split(".").pop().toLowerCase();
+  if (/^(txt|md|csv|json|log)$/.test(extension)) {
+    panel.append(node("pre", await blob.text()));
+  } else if (/^(png|jpe?g|webp)$/.test(extension)) {
+    // Decode raster data without opening a document or extending the image CSP.
+    const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+    const header = String.fromCharCode(...bytes);
+    const type = header.startsWith("\x89PNG\r\n\x1a\n") ? "image/png" :
+      header.startsWith("\xff\xd8\xff") ? "image/jpeg" :
+      header.startsWith("RIFF") && header.slice(8) === "WEBP" ? "image/webp" : null;
+    if (!type) return panel.append(node("p", unavailable));
+    const bitmap = await createImageBitmap(blob.slice(0, blob.size, type));
+    try {
+      if (!panel.isConnected) return;
+      const canvas = node("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", name);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      panel.append(canvas);
+    } finally {
+      bitmap.close();
+    }
+  } else if (playback.has(extension)) {
+    const type = playback.get(extension);
+    const media = node(type.split("/")[0]);
+    media.controls = true;
+    media.preload = "metadata";
+    media.setAttribute("playsinline", "");
+    media.setAttribute("aria-label", name);
+    media.onerror = () => {
+      releasePreview(media.src);
+      media.replaceWith(node("p", unavailable));
+    };
+    media.src = previewURL(blob.slice(0, blob.size, type));
+    panel.append(media);
+  } else {
+    panel.append(node("p", unavailable));
+  }
+}
+
 export function files(id, manifest) {
   const list = node("div");
   for (const file of manifest) {
-    const result = node("small");
+    const result = node("div");
     result.setAttribute("role", "status");
     const open = button(file.name, async () => {
-      result.textContent = "Verifying…";
+      for (const old of result.querySelectorAll("audio, video, a")) releasePreview(old.src || old.href);
+      // Detach earlier requests on reopen, navigation and suspension.
+      const panel = node("div", "Verifying…");
+      result.replaceChildren(panel);
       try {
         const response = await request("/api/commissions/" + id + "/evidence/" + file.id);
         const blob = await response.blob();
-        result.replaceChildren("Verified · " + file.sha256);
-        if (/\.(txt|md|csv|json|log)$/i.test(file.name)) {
-          result.append(node("pre", await blob.text()));
+        if (!panel.isConnected) return;
+        panel.replaceChildren(node("small", "Verified · " + file.sha256));
+        try {
+          await inlineFile(panel, file.name, blob);
+        } catch {
+          panel.append(node("p", unavailable));
         }
+        // The mobile shells prohibit downloads. Leave the attachment link for desktop browsers.
+        if (!panel.isConnected || matchMedia("(pointer: coarse)").matches ||
+            /Android|iPhone|iPad/.test(navigator.userAgent) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 0)) return;
         const save = node("a", "Save file");
-        if (!result.isConnected) return;
         save.href = previewURL(blob);
         save.download = file.name;
-        result.append(save);
-        setTimeout(() => { URL.revokeObjectURL(save.href); save.remove(); }, 60000);
+        panel.append(save);
+        setTimeout(() => { releasePreview(save.href); save.remove(); }, 60000);
       } catch {
-        result.textContent = "Verification failed. Refresh and check the original.";
+        panel.textContent = "Verification failed. Refresh and check the original.";
       }
     });
     list.append(styled("div", "file", open, " · " + file.size + " bytes", result));
