@@ -41,7 +41,7 @@ tus-20261212/
 
 [Studio benchmarks](Last-Light/Last-Light_Studio-Benchmarks_v1.md)
 
-[Founding crew and assignment model](Last-Light/Last-Light_Founding-Crew_v1.md) · [First commission — Claire and Lucy](Last-Light/Claire-and-Lucy/Last-Light_Claire-and-Lucy_Commission_v1.md)
+[Founding crew and assignment model](Last-Light/Last-Light_Founding-Crew_v1.md) · [Claire and Lucy · Current assignments and work](Last-Light/Claire-and-Lucy/README.md)
 
 ### Des & Beth
 
@@ -50,6 +50,8 @@ tus-20261212/
 In FilmCraft, use **File → Open** to open the project in **Last-Light/Des-and-Beth**. FilmCraft stores the full path to the reference video. If you move the folder again, relink the video.
 
 ## Sessions
+
+**13 December 2026 · Coltrane.** [Lamp House subagent work](Last-Light/Claire-and-Lucy/README.md) · [FAtiMA memory experiment](Last-Light/Lamp-House-Pilot/README.md) · [Coltrane handoff](sessions/2026-12-13_tus-coltrane-handoff_v1/START-HERE.md) · [Conversation](sessions/2026-12-13_tus-coltrane-handoff_v1/CONVERSATION.md)
 
 [Read the conversation](sessions/2026-12-13_tus-village-people-conversation_v1.md) · [Session index and checksums](sessions/README.md)
 

@@ -1,0 +1,56 @@
+{
+  "Mode": "Simulated FAtiMA checkpoint verification",
+  "PerryWithRecognition": {
+    "Resident": "Perry",
+    "Colleague": "Roz",
+    "Goal": {
+      "Name": "DeliverBoundedCommission",
+      "Significance": 5,
+      "Likelihood": 0.5
+    },
+    "Mood": 3.2110085,
+    "Emotion": "Joy",
+    "Intensity": 5.4709196,
+    "Action": "HandTimingBriefToKit",
+    "Memory": [
+      "Event(Action-End, Owner, DeliversBrief, Perry)",
+      "Event(Action-End, Roz, IdentifiesRecognition, Perry)",
+      "Event(Action-End, Perry, ReviewsExtract, Roz)"
+    ]
+  },
+  "PerryWithPageConfirmation": {
+    "Resident": "Perry",
+    "Colleague": "Roz",
+    "Goal": {
+      "Name": "DeliverBoundedCommission",
+      "Significance": 5,
+      "Likelihood": 0.5
+    },
+    "Mood": 2.4697323,
+    "Emotion": "Joy",
+    "Intensity": 5.2668986,
+    "Action": "CheckScope",
+    "Memory": [
+      "Event(Action-End, Owner, DeliversBrief, Perry)",
+      "Event(Action-End, Roz, ConfirmsPageNumber, Perry)",
+      "Event(Action-End, Perry, ReviewsExtract, Roz)"
+    ]
+  },
+  "RozAfterPerrysPrivateReview": {
+    "Resident": "Roz",
+    "Colleague": "Perry",
+    "Goal": {
+      "Name": "PreserveLucysMeaning",
+      "Significance": 5,
+      "Likelihood": 0.5
+    },
+    "Mood": 2.4464884,
+    "Emotion": "Joy",
+    "Intensity": 6.1779327,
+    "Action": "PreserveQuietReaction",
+    "Memory": [
+      "Event(Action-End, Owner, DeliversBrief, Perry)",
+      "Event(Action-End, Roz, IdentifiesRecognition, Perry)"
+    ]
+  }
+}

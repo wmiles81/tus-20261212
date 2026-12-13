@@ -7,13 +7,14 @@ using SerializationUtilities;
 using System.Text.Json;
 using WellFormedNames;
 
-if (args.Length != 1 || Directory.Exists(args[0]) || File.Exists(args[0]))
+var verify = args is ["--verify", _];
+var newRun = args is [var path] && path != "--verify" && !Path.Exists(path);
+if (!verify && !newRun)
 {
-    Console.Error.WriteLine("Provide a new output directory for the simulated run.");
+    Console.Error.WriteLine("Provide a new output directory or use --verify <existing-run>.");
     return 2;
 }
 
-var output = Directory.CreateDirectory(args[0]);
 var perry = new Resident("Perry", "DeliverBoundedCommission", "Roz", 3, 2, 5);
 var roz = new Resident("Roz", "PreserveLucysMeaning", "Perry", 2, 6, 3);
 const string RecognitionMemory = "LastEventId(Action-End,Roz,IdentifiesRecognition,Perry)";
@@ -26,17 +27,74 @@ AddAction(perryState, "CheckScope", "Owner", 3, $"{RecognitionMemory} = -1");
 AddAction(perryState, "HandTimingBriefToKit", "Kit", 4, $"{RecognitionMemory} > -1");
 AddAction(rozState, "VerifyManuscriptBoundary", "Perry", 3, $"{RecognitionMemory} = -1");
 AddAction(rozState, "PreserveQuietReaction", "Perry", 4, $"{RecognitionMemory} > -1");
+SaveRules(perryState);
+SaveRules(rozState);
 
+var delivery = EventHelper.ActionEnd("Owner", "DeliversBrief", "Perry");
+var recognition = EventHelper.ActionEnd("Roz", "IdentifiesRecognition", "Perry");
+var review = EventHelper.ActionEnd("Perry", "ReviewsExtract", "Roz");
+if (verify)
+{
+    try
+    {
+        VerifyRun(new DirectoryInfo(args[1]));
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Checkpoint verification failed: {error.Message}");
+        return 1;
+    }
+}
+
+void VerifyRun(DirectoryInfo run)
+{
+    // Restore before either resident has perceived any events in this process.
+    var savedPerry = Restore(perry, perryRules, run);
+    var savedRoz = Restore(roz, rozRules, run);
+    using var savedReceipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(run.FullName, "receipt.json")));
+    var recorded = savedReceipt.RootElement.GetProperty("Moments");
+    if (recorded.GetArrayLength() != 3 || recorded[0].GetProperty("Event").GetString() != delivery.ToString() ||
+        recorded[1].GetProperty("Event").GetString() != recognition.ToString() ||
+        recorded[2].GetProperty("Event").GetString() != review.ToString())
+        throw new InvalidDataException("Expected the three Lamp House trial events in order.");
+    VerifyMoment(recorded[1], savedPerry, savedRoz);
+    savedPerry.Perceive(review);
+    VerifyMoment(recorded[2], savedPerry, savedRoz);
+
+    // Match the number of events, participants and timing, changing only Roz's action.
+    perryState.Perceive(delivery);
+    perryState.Update();
+    perryState.Perceive(EventHelper.ActionEnd("Roz", "ConfirmsPageNumber", "Perry"));
+    using var checkpoint = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(perryState.SerializeToJSON()));
+    var controlPerry = ReadCheckpoint(perry, perryRules, checkpoint);
+    controlPerry.Perceive(review);
+    var control = Snapshot(controlPerry);
+    var recalled = Snapshot(savedPerry);
+    var listener = Snapshot(savedRoz);
+    if (control.Action != "CheckScope" || recalled.Action != "HandTimingBriefToKit" ||
+        listener.Action != "PreserveQuietReaction" || control.Memory.Length != 3 ||
+        recalled.Memory.Length != 3 || listener.Memory.Length != 2)
+        throw new InvalidOperationException("Unexpected decision or event history in the recall comparison.");
+
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        Mode = "Simulated FAtiMA checkpoint verification",
+        PerryWithRecognition = recalled,
+        PerryWithPageConfirmation = control,
+        RozAfterPerrysPrivateReview = listener
+    }, new JsonSerializerOptions { WriteIndented = true }));
+}
+
+var output = Directory.CreateDirectory(args[0]);
 var moments = new List<object>();
 var initial = Snapshot(perryState);
-var delivery = EventHelper.ActionEnd("Owner", "DeliversBrief", "Perry");
 perryState.Perceive(delivery);
 rozState.Perceive(delivery);
 moments.Add(new { Event = delivery.ToString(), Perry = Snapshot(perryState), Roz = Snapshot(rozState) });
 perryState.Update();
 rozState.Update();
 
-var recognition = EventHelper.ActionEnd("Roz", "IdentifiesRecognition", "Perry");
 perryState.Perceive(recognition);
 rozState.Perceive(recognition);
 moments.Add(new { Event = recognition.ToString(), Perry = Snapshot(perryState), Roz = Snapshot(rozState) });
@@ -46,7 +104,6 @@ var restoredRoz = Reopen(rozState, roz, rozRules, output);
 RequireSameState(perryState, restoredPerry);
 RequireSameState(rozState, restoredRoz);
 
-var review = EventHelper.ActionEnd("Perry", "ReviewsExtract", "Roz");
 restoredPerry.Perceive(review);
 moments.Add(new { Event = review.ToString(), Perry = Snapshot(restoredPerry), Roz = Snapshot(restoredRoz) });
 if (Snapshot(restoredPerry).Action != "HandTimingBriefToKit" ||
@@ -106,15 +163,44 @@ static void AddAction(RolePlayCharacterAsset state, string action, string target
 
 static RolePlayCharacterAsset Reopen(RolePlayCharacterAsset state, Resident resident, AssetStorage rules, DirectoryInfo output)
 {
-    var path = Path.Combine(output.FullName, $"{resident.Name.ToLowerInvariant()}-checkpoint.json");
-    File.WriteAllText(path, state.SerializeToJSON());
-    using var file = File.OpenRead(path);
+    File.WriteAllText(CheckpointPath(output, resident), state.SerializeToJSON());
+    return Restore(resident, rules, output);
+}
+
+static string CheckpointPath(DirectoryInfo run, Resident resident) =>
+    Path.Combine(run.FullName, $"{resident.Name.ToLowerInvariant()}-checkpoint.json");
+
+static RolePlayCharacterAsset Restore(Resident resident, AssetStorage rules, DirectoryInfo run)
+{
+    using var file = File.OpenRead(CheckpointPath(run, resident));
+    return ReadCheckpoint(resident, rules, file);
+}
+
+static RolePlayCharacterAsset ReadCheckpoint(Resident resident, AssetStorage rules, Stream file)
+{
     var restored = (RolePlayCharacterAsset)new JSONSerializer().Deserialize(file, typeof(RolePlayCharacterAsset));
-    state.m_emotionalAppraisalAsset.Save();
-    state.m_emotionalDecisionMakingAsset.Save();
+    if (restored.CharacterName.ToString() != resident.Name)
+        throw new InvalidOperationException($"Wrong character in {resident.Name}'s checkpoint.");
     restored.LoadAssociatedAssets(AssetStorage.FromJson(rules.ToJson()));
     restored.ActivateIdentity(new Identity((Name)resident.Name, (Name)"LampHouse", 1));
     return restored;
+}
+
+static void SaveRules(RolePlayCharacterAsset state)
+{
+    state.m_emotionalAppraisalAsset.Save();
+    state.m_emotionalDecisionMakingAsset.Save();
+}
+
+static void VerifyMoment(JsonElement expected, RolePlayCharacterAsset perry, RolePlayCharacterAsset roz)
+{
+    foreach (var state in new[] { perry, roz })
+    {
+        var actual = Snapshot(state);
+        var recorded = expected.GetProperty(actual.Resident).Deserialize<ResidentSnapshot>();
+        if (JsonSerializer.Serialize(recorded) != JsonSerializer.Serialize(actual))
+            throw new InvalidOperationException($"Checkpoint disagrees with receipt for {actual.Resident}.");
+    }
 }
 
 static void RequireSameState(RolePlayCharacterAsset before, RolePlayCharacterAsset after)

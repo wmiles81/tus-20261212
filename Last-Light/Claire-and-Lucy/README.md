@@ -1,4 +1,23 @@
-# Claire and Lucy · FilmCraft blocking v1
+# Claire and Lucy · Last Light commission 01
+
+## Lamp House · 13 December 2026
+
+**Accepted for direction and voice planning.** Perry reviewed Roz's extract at 18:42:04 UTC. The six lines match manuscript v12 and the timing matches both saved v3 sequences. Kit and Sol are proposed next recipients. Creative approval and production remain with the owner.
+
+At the owner's direction, Codex routed the commission to Perry Nance. Perry acknowledged the job at 18:40:06 UTC, then dispatched Roz Fine in a separate context. The assignment covers the six lines in Chapter Two and Claire's listening shot.
+
+| Resident | Codex subagent path | Work record |
+| --- | --- | --- |
+| Perry Nance · producer | `/root/perry_nance` | [Intake and assignment](Perry-Brief_v1.md) · [Producer review](Perry-Review_v1.md) |
+| Roz Fine · adaptation screenwriter | `/root/perry_nance/roz_fine` | [Timed picture and sound extract](Roz-Extract_v1.md) |
+
+The [original commission draft](Last-Light_Claire-and-Lucy_Commission_v1.md) records the proposed queue before dispatch. The [field guide](../../sessions/2026-12-13_tus-coltrane-handoff_v1/source-material/Village-People/Last-Light-Field-Guide_v2.html) and [founding roster](../Last-Light_Founding-Crew_v1.md) supply the residents' backgrounds and roles. Carry the brief, returned work and review forward when resuming these roles.
+
+## FilmCraft blocking · Codex
+
+The [v3 project](Last-Light_Claire-and-Lucy_Blocking_v3.fcproj) is the current timing reference. Codex made all three blocking passes before the crew assignment. The two directed reaction takes and the owner's creative decision remain open.
+
+## v1 · Still frames and scratch dialogue
 
 [Open the FilmCraft project](Last-Light_Claire-and-Lucy_Blocking_v1.fcproj)
 
