@@ -1,4 +1,5 @@
 import json
+import shutil
 from contextlib import closing
 
 import pytest
@@ -14,7 +15,7 @@ def test_restart(tmp_path, source):
     assert (row["version"], len(row["credits"]), row["decision"]) == (1, 6, None)
     assert row["variants"] == {"38": "Cast 1 A", "138": "Cast 2 A", "13": "Cast 1 B"}
     assert row["active_sequence"] == 38
-    assert len(row["evidence"]) == 30
+    assert len(row["evidence"]) == 31
     assert str(source) not in json.dumps(row)
     with closing(connect(tmp_path)) as db:
         assert db.execute("SELECT count(*) FROM cl01_revision").fetchone()[0] == 1
@@ -27,7 +28,7 @@ def test_no_v4(tmp_path, source):
     row = read_cl01(tmp_path)
     assert "project" in row["missing"] and row["variants"] == {}
     assert row["active_sequence"] is None
-    assert "07A" in row["missing"]
+    assert "07A" in row["unverified"] and "07A" not in row["missing"]
     assert evidence_metadata(tmp_path, "Claire-01")["sha256"]
     assert evidence_metadata(tmp_path, "Roz-Extract")["sha256"]
 
@@ -90,3 +91,46 @@ def test_wrong_sequence_identity_rolls_back(tmp_path, source):
     assert evidence_metadata(tmp_path, "project") is None
     with closing(connect(tmp_path)) as db:
         assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 0
+
+
+def test_operator_credit_retains_pin_and_flags_index_loss_and_replacement(tmp_path, source):
+    index = source / "README.md"
+    index.write_text("Synthetic record: Codex operated LTX.\n")
+    assert import_cl01(tmp_path, source) == "created"
+    original = evidence_metadata(tmp_path, "index")
+    assert original["provenance"] == "Commission index"
+    assert read_cl01(tmp_path)["operator_work"][0]["status"] == "historical"
+
+    index.unlink()
+    assert import_cl01(tmp_path, source) == "incomplete"
+    row = read_cl01(tmp_path)
+    assert "index" in row["missing"]
+    assert row["operator_work"][0]["status"] == "unverified"
+
+    index.write_text("Synthetic replacement.\n")
+    assert import_cl01(tmp_path, source) == "discrepancy"
+    row = read_cl01(tmp_path)
+    assert "index" in row["changed"]
+    assert row["operator_work"][0]["status"] == "unverified"
+    assert evidence_metadata(tmp_path, "index") == original
+
+
+def test_changed_project_rechecks_only_previously_pinned_media(tmp_path, source):
+    original_plate = source / "Performance-Media_v4/07A.mp4"
+    (source / "Performance-Media_v4/07B.mp4").unlink()
+    assert import_cl01(tmp_path, source) == "incomplete"
+    prior = evidence_metadata(tmp_path, "07A")
+    replacement_source = shutil.copytree(source, tmp_path / "replacement")
+    next(replacement_source.glob("*Performance_v4.fcproj")).write_text("Changed project")
+    (replacement_source / "Performance-Media_v4/07B.mp4").write_text("Unpinned plate")
+    original_plate.write_text("Changed original plate")
+    (source / "Performance-Media_v4/01.mp4").unlink()
+
+    assert import_cl01(tmp_path, replacement_source) == "discrepancy"
+    row = read_cl01(tmp_path)
+    assert row["changed"] == ["project", "07A"]
+    assert row["variants"] == {}
+    assert "01" in row["missing"] and "07B" not in row["missing"]
+    assert row["unverified"] == ["07B"]
+    assert evidence_metadata(tmp_path, "07A") == prior
+    assert evidence_metadata(tmp_path, "07B") is None

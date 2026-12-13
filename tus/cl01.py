@@ -150,20 +150,41 @@ def _empty_snapshot():
         "version": 1, "revision": KEY[1], "decision": None,
         "variants": {}, "active_sequence": None,
         "credits": [], "recommendations": [], "operator_work": [],
-        "missing": ["project"], "changed": [], "evidence": [],
+        "missing": ["project"], "changed": [], "unverified": [], "evidence": [],
     }
 
 
-def _record_asset(db, result, source, asset_id, path, kind, provenance, *, inspect=True):
-    observed, content = _observe(source, path, kind in {"project", "report"}) if inspect else (None, b"")
-    pinned = db.execute(
-        "SELECT size, sha256 FROM cl01_asset WHERE source_id=? AND revision=? AND asset_id=?",
+def _asset_pin(db, asset_id):
+    return db.execute(
+        "SELECT * FROM cl01_asset WHERE source_id=? AND revision=? AND asset_id=?",
         (*KEY, asset_id),
     ).fetchone()
+
+
+def _record_asset(db, result, source, asset_id, path, kind, provenance, *, project_verified=True):
+    pinned = _asset_pin(db, asset_id)
+    if not project_verified and pinned is None:
+        status = "unverified"
+        result["unverified"].append(asset_id)
+        content = None
+    else:
+        if not project_verified:
+            source = Path(pinned["source"])
+            path, kind, provenance = (pinned[key] for key in ("logical_path", "kind", "provenance"))
+        observed, content = _observe(source, path, kind in {"project", "report", "index"})
+        status = _save_observation(db, result, source, asset_id, path, kind, provenance, pinned, observed)
+    result["evidence"].append({
+        "id": asset_id, "kind": kind, "logical_path": path,
+        "status": status, "provenance": provenance,
+    })
+    return content if status == "verified" else None
+
+
+def _save_observation(db, result, source, asset_id, path, kind, provenance, pinned, observed):
     if observed is None:
         status = "missing"
         result["missing"].append(asset_id)
-    elif pinned is not None and tuple(pinned) != observed:
+    elif pinned is not None and (pinned["size"], pinned["sha256"]) != observed:
         status = "changed"
         result["changed"].append(asset_id)
     else:
@@ -181,11 +202,7 @@ def _record_asset(db, result, source, asset_id, path, kind, provenance, *, inspe
                 "UPDATE cl01_asset SET source=? WHERE source_id=? AND revision=? AND asset_id=? AND source<>?",
                 (str(source), *KEY, asset_id, str(source)),
             )
-    result["evidence"].append({
-        "id": asset_id, "kind": kind, "logical_path": path,
-        "status": status, "provenance": provenance,
-    })
-    return content if status == "verified" else None
+    return status
 
 
 def _record_credits(db, result, source):
@@ -218,9 +235,10 @@ def import_cl01(home: Path, source: Path) -> str:
     with home_lock(home), closing(connect(home)) as db:
         migrate(db)
         with db:
-            prior = db.execute(
+            prior_row = db.execute(
                 "SELECT snapshot FROM cl01_revision WHERE source_id=? AND revision=?", KEY
             ).fetchone()
+            prior = json.loads(prior_row["snapshot"]) if prior_row else None
             changes_before = db.total_changes
             if prior is None:
                 db.execute("INSERT INTO cl01_revision VALUES (?, ?, '{}')", KEY)
@@ -230,18 +248,28 @@ def import_cl01(home: Path, source: Path) -> str:
             if project is not None:
                 result["variants"], result["active_sequence"] = _project_identity(project)
             for asset_id, (path, kind) in LINKED_MEDIA.items():
-                _record_asset(db, result, source, asset_id, path, kind, "FilmCraft v4 link", inspect=project is not None)
+                _record_asset(
+                    db, result, source, asset_id, path, kind,
+                    "FilmCraft v4 link", project_verified=project is not None,
+                )
             _record_credits(db, result, source)
             for asset_id, path in CAMERA.items():
                 _record_asset(db, result, source, asset_id, path, "video", "LTX camera take")
-            _, index = _observe(source, "README.md", True)
-            if b"Codex operated LTX" in index:
+            index = _record_asset(db, result, source, "index", "README.md", "index", "Commission index")
+            pinned_index = _asset_pin(db, "index")
+            if index is not None and b"Codex operated LTX" in index:
                 result["operator_work"].append({
                     "name": "Codex", "work": "Operated LTX and prepared the camera clips for editorial.",
-                    "status": "historical",
+                    "status": "historical", "evidence_id": "index",
                 })
+            elif index is None and pinned_index is not None and prior:
+                result["operator_work"] = [
+                    dict(credit, status="unverified") for credit in prior["operator_work"]
+                ]
 
             required_missing = set(result["missing"]) - CAMERA.keys()
+            if pinned_index is None:
+                required_missing.discard("index")
             result["status"] = "historical"
             if result["changed"]:
                 result["status"] = outcome = "discrepancy"
@@ -249,7 +277,7 @@ def import_cl01(home: Path, source: Path) -> str:
                 result["status"] = outcome = "incomplete"
             elif prior is None:
                 outcome = "created"
-            elif json.loads(prior["snapshot"]) != result or db.total_changes != changes_before:
+            elif prior != result or db.total_changes != changes_before:
                 outcome = "updated"
             else:
                 outcome = "unchanged"
@@ -263,14 +291,16 @@ def read_cl01(home: Path) -> dict:
     with closing(connect(home)) as db:
         migrate(db)
         row = db.execute("SELECT snapshot FROM cl01_revision WHERE source_id=? AND revision=?", KEY).fetchone()
-    return json.loads(row["snapshot"]) if row is not None else _empty_snapshot()
+    if row is None:
+        return _empty_snapshot()
+    result = json.loads(row["snapshot"])
+    result.setdefault("unverified", [])
+    return result
 
 
 def evidence_metadata(home: Path, asset_id: str) -> dict | None:
     """Return a pinned original for server-side verification only."""
     with closing(connect(home)) as db:
         migrate(db)
-        row = db.execute(
-            "SELECT * FROM cl01_asset WHERE source_id=? AND revision=? AND asset_id=?", (*KEY, asset_id)
-        ).fetchone()
+        row = _asset_pin(db, asset_id)
     return dict(row) if row is not None else None
