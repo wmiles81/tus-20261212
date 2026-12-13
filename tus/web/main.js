@@ -10,7 +10,8 @@ const proofKey = "tus-proof";
 const previews = new Set();
 const privateDesk = location.protocol === "https:";
 if (privateDesk) {
-  pair.querySelector(".eyebrow").textContent = "Private access · " + location.host;
+  pair.querySelector("form h1").textContent = "Pair this device";
+  pair.querySelector("form .eyebrow").textContent = "Private access · " + location.host;
   pair.querySelector("h1 + p").textContent =
     "Use a code from Access on an enrolled management device within five minutes. Keep terminal and recovery codes on Coltrane.";
   pair.querySelector(".muted").textContent = "Pair this app and each browser profile separately.";
@@ -39,7 +40,8 @@ async function request(path, options = {}) {
   }
   const response = await fetch(url, {
     ...options, headers, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
-    signal: options.signal || AbortSignal.timeout(10000),
+    // WebKit otherwise inherits no-referrer and sends Origin: null on Desk writes.
+    referrerPolicy: "same-origin", signal: options.signal || AbortSignal.timeout(10000),
   });
   if (response.status === 401 || (response.status === 403 && url.pathname === "/api/session")) {
     if (proof === localStorage.getItem(proofKey)) showPair();

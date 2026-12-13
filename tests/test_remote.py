@@ -161,6 +161,14 @@ def test_terminal_pairing_stays_local(tmp_path, monkeypatch):
         assert local.post("/api/pair", json={"code": code}).is_success
 
 
+def test_null_origin_cannot_pair(remote, owner):
+    remote.register()
+    c = client(owner.app)
+    code = remote.issue()
+    assert c.post("/api/pair", json={"code": code}, headers={"Origin": "null"}).status_code == 403
+    assert c.post("/api/pair", json={"code": code}).status_code == 200
+
+
 def test_remote_browser(page, remote, owner):
     from playwright.sync_api import expect
 
@@ -174,10 +182,24 @@ def test_remote_browser(page, remote, owner):
         route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
 
     page.route("**/*", respond)
-    page.goto(ORIGIN)
-    expect(page.locator("#pair")).to_contain_text("desk.test")
+    page.add_init_script("""
+        const send = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (new URL(url, location.href).pathname === "/api/pair")
+                window.pairPolicy = options.referrerPolicy;
+            return send(url, options);
+        };
+    """)
+    document = page.goto(ORIGIN)
+    assert document.headers["referrer-policy"] == "no-referrer"
+    expect(page.locator("#pair")).to_be_visible()
+    labels = page.locator("#pair form .eyebrow, #pair form h1").all_text_contents()
     page.locator("#code").fill(remote.issue())
-    page.locator("#pair button").click()
+    with page.expect_request(ORIGIN + "/api/pair") as pairing:
+        page.locator("#pair button").click()
+    assert pairing.value.all_headers()["origin"] == ORIGIN
+    assert (page.evaluate("window.pairPolicy"), labels) == (
+        "same-origin", ["Private access · desk.test", "Pair this device"])
     expect(page.locator("#connection")).to_contain_text("Connected · https://desk.test")
     expect(page.locator("#limits")).to_contain_text("owner · Device")
     expect(page.locator("#limits")).to_contain_text("read")
