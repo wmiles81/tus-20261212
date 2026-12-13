@@ -30,11 +30,8 @@ def main() -> None:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             parser.error("Pairing requires a local terminal.")
 
-        def reveal_recovery(secret: str) -> None:
-            print(f"Recovery secret (retain offline): {secret}", flush=True)
-
         try:
-            code = issue_pair(args.home, reveal_recovery=reveal_recovery)
+            code = issue_pair(args.home)
         except RecoveryRequired:
             code = issue_pair(args.home, recovery=getpass("Recovery secret: "))
         print(f"Pairing code (valid for five minutes): {code}")

@@ -2,8 +2,8 @@
 
 import hashlib
 import secrets
+import sys
 import time
-from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,11 +51,17 @@ def access_db(home: Path):
             yield db
 
 
-def issue_pair(
-    home: Path, *, recovery: str | None = None,
-    reveal_recovery: Callable[[str], None] | None = None,
-) -> str:
-    """Create a local pairing challenge; CLI callers must verify a terminal."""
+def _reveal_recovery(secret: str) -> None:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Owner setup requires a local terminal to display the recovery secret.")
+    try:
+        print(f"Recovery secret (retain offline): {secret}", file=sys.stdout, flush=True)
+    except (OSError, ValueError):
+        raise ValueError("Could not display the recovery secret on the terminal.") from None
+
+
+def issue_pair(home: Path, *, recovery: str | None = None) -> str:
+    """Create a local pairing challenge and reveal recovery at first setup."""
     with home_lock(home):
         with access_db(home) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -81,10 +87,10 @@ def issue_pair(
                 actor=OWNER if allowed else None,
                 grant="local-terminal" if allowed else None,
             )
+            if recovery_secret is not None:
+                _reveal_recovery(recovery_secret)
         if not allowed:
             raise RecoveryRequired("Recovery proof is required to replace the enrolled browser.")
-        if recovery_secret is not None and reveal_recovery is not None:
-            reveal_recovery(recovery_secret)
         return code
 
 

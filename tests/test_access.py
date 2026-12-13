@@ -3,6 +3,8 @@ import stat
 import subprocess
 import sys
 from contextlib import closing
+from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from fastapi import Request
@@ -17,6 +19,19 @@ from tus.db import connect, home_lock, migrate
 ORIGIN = "http://127.0.0.1:8765"
 
 
+class Terminal(StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def pair_terminal(monkeypatch):
+    terminal = Terminal()
+    monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
+    return terminal
+
+
+@pytest.mark.usefixtures("pair_terminal")
 def test_pair_once(tmp_path):
     origin = "http://127.0.0.1:8765"
     c = TestClient(create_app(tmp_path), base_url=origin)
@@ -43,6 +58,7 @@ def test_unsafe_home(tmp_path):
     assert not (checkout / "private").exists()
 
 
+@pytest.mark.usefixtures("pair_terminal")
 def test_pair_expires(tmp_path, monkeypatch):
     now = 10_000
     monkeypatch.setattr(access, "_now", lambda: now)
@@ -54,10 +70,10 @@ def test_pair_expires(tmp_path, monkeypatch):
     ).status_code == 403
 
 
-def test_recovery_replaces_browser(tmp_path):
-    secrets = []
-    code = issue_pair(tmp_path, reveal_recovery=secrets.append)
-    assert len(secrets) == 1
+def test_recovery_replaces_browser(tmp_path, pair_terminal):
+    code = issue_pair(tmp_path)
+    transcript = pair_terminal.getvalue()
+    recovery = transcript.split()[-1]
     app = create_app(tmp_path)
     old = TestClient(app, base_url=ORIGIN)
     new = TestClient(app, base_url=ORIGIN)
@@ -72,14 +88,15 @@ def test_recovery_replaces_browser(tmp_path):
     for proof in (None, "incorrect"):
         with pytest.raises(access.RecoveryRequired):
             issue_pair(tmp_path, recovery=proof)
-    replacement = issue_pair(tmp_path, recovery=secrets[0], reveal_recovery=secrets.append)
-    assert len(secrets) == 1
+    replacement = issue_pair(tmp_path, recovery=recovery)
+    assert pair_terminal.getvalue() == transcript
     assert old.get("/api/session").status_code == 200
     assert new.post("/api/pair", json={"code": replacement}, headers=headers).status_code == 200
     assert new.get("/api/session").json()["device"] != original["device"]
     assert old.get("/api/session").status_code == 401
 
 
+@pytest.mark.usefixtures("pair_terminal")
 def test_host_origin_csrf_and_unknown_action(tmp_path):
     app = create_app(tmp_path)
 
@@ -106,6 +123,7 @@ def test_host_origin_csrf_and_unknown_action(tmp_path):
     assert client.get("/test-unknown").status_code == 403
 
 
+@pytest.mark.usefixtures("pair_terminal")
 def test_private_home_and_exclusive_service_lock(tmp_path):
     home = tmp_path / "private"
     code = issue_pair(home)
@@ -150,6 +168,43 @@ def test_cli_pair_requires_terminal(tmp_path):
     assert not home.exists()
 
 
+def test_default_bootstrap_reveals_working_recovery_at_terminal(tmp_path, pair_terminal):
+    code = issue_pair(tmp_path)
+    output = pair_terminal.getvalue().splitlines()
+    assert len(output) == 1
+    assert output[0].startswith("Recovery secret (retain offline): ")
+    recovery = output[0].split()[-1]
+    assert recovery != code
+    client = TestClient(create_app(tmp_path), base_url=ORIGIN)
+    assert client.post("/api/pair", headers={"Origin": ORIGIN}, json={"code": code}).status_code == 200
+    assert issue_pair(tmp_path, recovery=recovery) != code
+    assert pair_terminal.getvalue().splitlines() == output
+
+
+def test_bootstrap_rejects_nonterminal_without_persisting_owner(tmp_path, monkeypatch):
+    redirected = StringIO()
+    monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=redirected, stdout=redirected))
+    with pytest.raises(ValueError, match="terminal"):
+        issue_pair(tmp_path)
+    assert not redirected.getvalue()
+    with closing(connect(tmp_path)) as db:
+        assert not db.execute("SELECT 1 FROM owner").fetchone()
+        assert not db.execute("SELECT 1 FROM pair_challenge").fetchone()
+
+
+def test_failed_recovery_display_rolls_back_bootstrap(tmp_path, monkeypatch):
+    class UnwritableTerminal(Terminal):
+        def write(self, value):
+            raise OSError("output disconnected")
+
+    monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=Terminal(), stdout=UnwritableTerminal()))
+    with pytest.raises(ValueError, match="display the recovery secret"):
+        issue_pair(tmp_path)
+    with closing(connect(tmp_path)) as db:
+        assert not db.execute("SELECT 1 FROM owner").fetchone()
+        assert not db.execute("SELECT 1 FROM pair_challenge").fetchone()
+
+
 def test_sync_home_rejected_before_creation(tmp_path):
     sync = tmp_path / "Library" / "CloudStorage" / "provider"
     sync.mkdir(parents=True)
@@ -159,7 +214,7 @@ def test_sync_home_rejected_before_creation(tmp_path):
     assert not home.exists()
 
 
-def test_audit_does_not_record_invalid_payload(tmp_path):
+def test_audit_does_not_record_invalid_payload(tmp_path, pair_terminal):
     client = TestClient(create_app(tmp_path), base_url=ORIGIN)
     code = issue_pair(tmp_path)
     data = "synthetic-private-payload"
@@ -170,9 +225,10 @@ def test_audit_does_not_record_invalid_payload(tmp_path):
         "/api/pair", headers={"Origin": ORIGIN}, json={"code": code}
     ).status_code == 200
     cookie = client.cookies["tus_session"]
+    recovery = pair_terminal.getvalue().split()[-1]
     with closing(connect(tmp_path)) as db:
         assert {"granted", "denied"} == {
             row["outcome"] for row in db.execute("SELECT outcome FROM audit")
         }
         dump = "\n".join(db.iterdump())
-        assert all(secret not in dump for secret in (code, cookie, data))
+        assert all(secret not in dump for secret in (code, cookie, data, recovery))
