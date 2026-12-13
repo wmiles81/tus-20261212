@@ -83,6 +83,15 @@ def _apply(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
     current = db.execute("SELECT version,status FROM commission WHERE id=?", (target,)).fetchone()
     if command["version"] != (current["version"] if current else 0):
         raise HTTPException(409, "Commission version changed.")
+    if db.execute("SELECT pending FROM recovery_state").fetchone()[0]:
+        if action == "dispatch.resume":
+            if not db.execute("SELECT 1 FROM owner WHERE verifier IS NOT NULL").fetchone():
+                raise HTTPException(409, "Set a new confirmation passphrase before resuming.")
+            if db.execute("SELECT 1 FROM attempt WHERE current=1 AND interrupted=1").fetchone():
+                raise HTTPException(409, "Reconcile interrupted attempts before resuming.")
+            db.execute("UPDATE recovery_state SET pending=0")
+        elif action not in ("dispatch.stop", "attempt.reconcile", "commission.create"):
+            raise HTTPException(409, "Restore pending. Reconcile and resume dispatch first.")
     if action == "commission.create":
         if current:
             raise HTTPException(409, "Commission exists.")

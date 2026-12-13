@@ -63,6 +63,10 @@ def _reveal_recovery(secret: str) -> None:
         raise ValueError("Could not display the recovery secret on the terminal.") from None
 
 
+def recovery_proof(digest: str) -> str:
+    return _digest("TUS offline restore " + digest)
+
+
 def issue_pair(home: Path, *, recovery: str | None = None) -> str:
     """Create a local pairing challenge and reveal recovery at first setup."""
     with home_lock(home):
@@ -70,13 +74,20 @@ def issue_pair(home: Path, *, recovery: str | None = None) -> str:
             db.execute("BEGIN IMMEDIATE")
             owner = db.execute("SELECT recovery_digest FROM owner WHERE id = ?", (OWNER,)).fetchone()
             enrolled = db.execute("SELECT 1 FROM device LIMIT 1").fetchone() is not None
-            allowed = not enrolled or (
-                recovery is not None
-                and secrets.compare_digest(owner["recovery_digest"], _digest(recovery))
-            )
+            proof, pending = db.execute("SELECT proof,pending FROM recovery_state").fetchone()
+            if proof is not None:
+                allowed = recovery is not None and secrets.compare_digest(proof, recovery_proof(_digest(recovery)))
+            elif enrolled or pending:
+                allowed = recovery is not None and secrets.compare_digest(owner["recovery_digest"], _digest(recovery))
+            else:
+                allowed = True
             recovery_secret = None
             if allowed:
-                if owner is None:
+                if proof is not None:
+                    recovery_secret = _token()
+                    db.execute("UPDATE owner SET recovery_digest=?", (_digest(recovery_secret),))
+                    db.execute("UPDATE recovery_state SET proof=NULL")
+                elif owner is None:
                     recovery_secret = _token()
                     db.execute("INSERT INTO owner(id,recovery_digest) VALUES (?, ?)", (OWNER, _digest(recovery_secret)))
                 code = _token()

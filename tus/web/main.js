@@ -412,6 +412,11 @@ async function load() {
     if (current !== generation) return;
     $("#limits").textContent = session.role + " · This Mac " + session.device.slice(0, 6) +
       (owner ? " · Management · CL01 read-only" : " · Assigned work only");
+    if (owner) {
+      const backup = desk.last_verified_backup;
+      $("#limits").textContent += " · Last verified backup " +
+        (backup ? new Date(backup).toLocaleString() : "unavailable");
+    }
     $("#verified").textContent = "Last verified " + new Date().toLocaleString();
     $("#connection").textContent = "Connected";
     $("#session").hidden = false;

@@ -147,6 +147,13 @@ MIGRATIONS = (
             candidate TEXT
         )""",
     ),
+    (
+        """CREATE TABLE recovery_state (
+            id INTEGER PRIMARY KEY CHECK(id=1), last_verified_backup TEXT,
+            pending INTEGER NOT NULL DEFAULT 0, proof TEXT
+        )""",
+        "INSERT INTO recovery_state(id) VALUES (1)",
+    ),
 )
 
 
@@ -170,7 +177,7 @@ def _allowed_temp(path: Path) -> bool:
     return any(path != root and path.is_relative_to(root) for root in roots)
 
 
-def _private_home(home: Path) -> Path:
+def validate_home(home: Path) -> Path:
     requested = _system_path(home.expanduser().absolute())
     resolved = requested.resolve()
     if requested != resolved:
@@ -179,10 +186,17 @@ def _private_home(home: Path) -> Path:
         raise ValueError("TUS home must be outside synchronized directories.")
     if resolved != DEFAULT_HOME and not _allowed_temp(resolved):
         raise ValueError("TUS home must be the private default or an isolated temporary directory.")
+    if (resolved / "manifest.json").exists():
+        raise ValueError("Restore the backup to a fresh TUS home before use.")
     for parent in (resolved, *resolved.parents):
         git = parent / ".git"
         if git.exists() or git.is_symlink():
             raise ValueError("TUS home must be outside Git working trees.")
+    return resolved
+
+
+def _private_home(home: Path) -> Path:
+    resolved = validate_home(home)
     resolved.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(resolved, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -210,7 +224,14 @@ def _open_private(path: Path) -> int:
 @contextmanager
 def home_lock(home: Path):
     """Exclude a running service or another offline setup for this home."""
-    fd = _open_private(_private_home(home) / ".setup.lock")
+    with directory_lock(_private_home(home)):
+        yield
+
+
+@contextmanager
+def directory_lock(directory: Path):
+    """Also used to hold the home lock across publication of a staged restore."""
+    fd = _open_private(directory / ".setup.lock")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield

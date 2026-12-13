@@ -178,11 +178,13 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         principal = require(request, "read", "desk")
         with access_db(home) as db:
             rows = summaries(db, principal)
+            backup_time = db.execute("SELECT last_verified_backup FROM recovery_state").fetchone()[0]
         if principal.role == "operator":
             return {"commissions": rows}
         record = commission_detail(home)
         rows.insert(0, {field: record[field] for field in ("id", "title", "status", "version")})
-        return {"commissions": rows, "discovery": {"kdspy": "observed", "query": "unverified"}}
+        return {"commissions": rows, "last_verified_backup": backup_time,
+                "discovery": {"kdspy": "observed", "query": "unverified"}}
 
     @app.get("/api/commissions/{commission_id}")
     def commission(request: Request, commission_id: str):

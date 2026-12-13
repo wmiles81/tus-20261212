@@ -1,6 +1,8 @@
 """Manage the local TUS service."""
 
 import argparse
+import json
+import sqlite3
 import sys
 from getpass import getpass
 from pathlib import Path
@@ -11,6 +13,7 @@ from .access import RecoveryRequired, issue_pair, set_passphrase
 from .app import HOST, PORT, create_app
 from .cl01 import import_cl01
 from .db import DEFAULT_HOME
+from .recovery import backup_home, restore
 
 
 def main() -> None:
@@ -20,11 +23,22 @@ def main() -> None:
     commands.add_parser("pair", help="Issue a one-time pairing code at a local terminal")
     commands.add_parser("passphrase", help="Set the Owner confirmation passphrase offline")
     commands.add_parser("serve", help="Run the private loopback service")
+    backup = commands.add_parser("backup", help="Save to a new directory on Owner-encrypted external storage")
+    backup.add_argument("destination", type=Path)
+    recovery = commands.add_parser("restore", help="Restore into a fresh isolated --home")
+    recovery.add_argument("backup", type=Path)
     importer = commands.add_parser("import-cl01", help="Import the historical CL01 review")
     importer.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
 
     try:
+        if args.command == "backup":
+            saved = backup_home(args.home, args.destination)
+            print("Verified backup", json.loads((saved / "manifest.json").read_text())["verified_at"])
+            return
+        if args.command == "restore":
+            print(json.dumps(restore(args.backup, args.home), indent=2))
+            return
         if args.command == "import-cl01":
             print(import_cl01(args.home, args.source))
             return
@@ -54,7 +68,9 @@ def main() -> None:
         parser.error("This TUS home is already in use. Stop the service before offline setup.")
     except ValueError as exc:
         parser.error(str(exc))
-    except OSError:
+    except FileExistsError:
+        parser.error("Choose a fresh destination that does not exist.")
+    except (OSError, sqlite3.Error):
         parser.error("Could not access the local TUS home or commission evidence.")
 
 
