@@ -177,15 +177,25 @@ def _events(db, attempt):
 
 def _result(db, row):
     result = {"attempt": row["id"], "revision": row["revision"], "manifest": []}
+    actions = set()
+    complete = True
     for event in _events(db, row["id"]):
         if event["late"]:
             continue
+        actions.add(event["action"])
+        # Compare against the immutable receipt too. A missing attachment
+        # row would otherwise silently shrink the set of files to verify.
+        expected = event["payload"].get("evidence", [])
+        if set(expected) != {item["id"] for item in event["manifest"]}:
+            complete = False
         result["manifest"].extend(event["manifest"])
         if event["action"] == "attempt.return":
             result["handoff"] = event["payload"]["handoff"]
             result["variant"] = result["handoff"]["variant"]
         if event["action"] == "attempt.review":
             result["review"] = event["payload"]["review"]
+    required = {"attempt.dispatch", "attempt.ack", "attempt.return", "attempt.receipt", "attempt.review"}
+    result["complete"] = complete and required <= actions
     return result
 
 

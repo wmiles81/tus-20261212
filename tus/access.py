@@ -103,7 +103,8 @@ def _session_digest(cookie: str, proof: str) -> str:
 
 
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
-OWNER_ACTIONS = {"read", "enroll", "commission.create", "dispatch.stop", "dispatch.resume"}
+OWNER_ACTIONS = {"read", "enroll", "commission.create", "commission.revise", "dispatch.stop", "dispatch.resume",
+                 "decision.accept", "decision.return", "decision.defer", "decision.cancel"}
 OPERATOR_ACTIONS = {
     "attempt.intent", "attempt.dispatch", "attempt.ack", "attempt.return", "attempt.receipt",
     "attempt.review", "attempt.decline", "attempt.block", "attempt.reconcile", "evidence.upload",

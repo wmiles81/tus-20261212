@@ -10,8 +10,9 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .access import LIVE_ID, OWNER_ACTIONS, OPERATOR_ACTIONS, Principal, access_db, check, scope_for
-from .attempts import attempts_for, current_candidate, record_attempt, stop_info
+from .attempts import CLOSED, attempts_for, interrupt, record_attempt, retire, stop_info
 from .db import record_audit
+from .decisions import assess, decide, decisions_for
 from .directory import SPECIALISTS
 
 
@@ -27,7 +28,7 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip()) and len(value) <= 4096 and not re.search(r"[\ud800-\udfff]", value)
 
 
-def _create(db, target, payload):
+def _brief(db, target, payload, *, revise):
     contributions = payload.get("contributions")
     checks = payload.get("required_checks")
     sources = payload.get("source_ids")
@@ -46,6 +47,15 @@ def _create(db, target, payload):
     ):
         raise HTTPException(422, "Only existing-source, zero-cost internal recommendations are supported.")
     db.execute("INSERT OR IGNORE INTO project(name) VALUES (?)", (payload["project"],))
+    if revise:
+        interrupt(db, target)
+        retire(db, target, all_tasks=True)
+        db.execute("""UPDATE commission SET project_id=(SELECT id FROM project WHERE name=?),
+                      brief=? WHERE id=?""", (payload["project"], canonical(payload), target))
+        db.executemany("UPDATE task SET deliverable=? WHERE commission_id=? AND id=?",
+                       [(value, target, key) for key, value in contributions.items()])
+        return "queued"
+
     db.execute("""INSERT INTO commission(id,project_id,brief,version,status)
                   SELECT ?,id,?,0,'queued' FROM project WHERE name=?""",
                (target, canonical(payload), payload["project"]))
@@ -70,13 +80,19 @@ def receipt(db, principal, request_id):
 
 def _apply(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
     action, target = command["action"], command["target"]
-    current = db.execute("SELECT version FROM commission WHERE id=?", (target,)).fetchone()
+    current = db.execute("SELECT version,status FROM commission WHERE id=?", (target,)).fetchone()
     if command["version"] != (current["version"] if current else 0):
         raise HTTPException(409, "Commission version changed.")
     if action == "commission.create":
         if current:
             raise HTTPException(409, "Commission exists.")
-        return _create(db, target, command["payload"])
+        return _brief(db, target, command["payload"], revise=False)
+    if action == "commission.revise":
+        if not current or current["status"] in CLOSED:
+            raise HTTPException(409, "An open commission is required.")
+        return _brief(db, target, command["payload"], revise=True)
+    if action.startswith("decision."):
+        return decide(db, principal, command)
     if action.startswith(("attempt.", "dispatch.")):
         return record_attempt(db, principal, command)
     raise HTTPException(403, "Unsupported command.")
@@ -150,4 +166,5 @@ def detail(db, principal, target):
                             FROM history JOIN receipt USING(request_id) WHERE target=? ORDER BY version""", (target,))
     return {**dict(row), "title": brief["project"], "brief": brief, "tasks": [dict(t) for t in tasks],
             "history": [dict(h, payload=json.loads(h["payload"])) for h in history],
-            **stop_info(db), "attempts": attempts_for(db, target), "candidate": current_candidate(db, target)}
+            **stop_info(db), "attempts": attempts_for(db, target), "candidate": assess(db, target, brief),
+            "decisions": decisions_for(db, target)}

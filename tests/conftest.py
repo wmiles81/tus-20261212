@@ -273,6 +273,13 @@ def run(owner, operator, brief):
                     if action == "attempt.return":
                         payload.setdefault("handoff", {"variant": "main", "checks": {"sources": True, "forecast": True},
                                                        "gaps": [], "usage": "no charge", "dependencies": []})
+            if action.startswith("decision.") and row["candidate"]:
+                candidate = row["candidate"]
+                payload.setdefault("revision", candidate["revision"])
+                payload.setdefault("variant", candidate["variant"])
+                payload.setdefault("purpose", row["brief"]["purpose"])
+                if action == "decision.accept":
+                    payload.setdefault("acknowledged", [a["id"] for a in candidate.get("advisories", [])])
             if action == "dispatch.resume":
                 payload.setdefault("stop_id", row["stop_id"])
             return {"action": action, "target": self.target, "version": row["version"],
@@ -293,9 +300,29 @@ def run(owner, operator, brief):
                 result = self.send("attempt." + action, task=task, evidence=action, **values)
                 assert result.is_success, result.text
 
+        def seed(self, **overrides):
+            self.start()
+            for task in [*brief["payload"]["contributions"], "chief"]:
+                if task != "chief":
+                    self.start(task)
+                handoff = {"variant": "main", "checks": {"sources": True, "forecast": True},
+                           "gaps": [], "usage": "no charge", "dependencies": [], "forecast": False}
+                if task == "discovery":
+                    handoff["gaps"] = ["KDSPY unavailable"]
+                if task == "chief":
+                    handoff.update(dissent=["Audience disputed"], alternatives=["Wait for data"],
+                                   risks=["Demand unknown"])
+                self.finish(task, handoff={**handoff, **overrides.get(task, {})})
+            return self
+
     trial = Run()
     try:
         yield trial
     finally:
         if trial.owner is not owner:
             trial.owner.__exit__(None, None, None)
+
+
+@pytest.fixture
+def ready(run):
+    return run.seed()

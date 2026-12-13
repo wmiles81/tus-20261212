@@ -141,6 +141,12 @@ MIGRATIONS = (
         "CREATE INDEX attempt_events ON attempt_event(attempt)",
         "CREATE INDEX evidence_lookup ON evidence(request_id)",
     ),
+    (
+        """CREATE TABLE decision (
+            request_id TEXT PRIMARY KEY REFERENCES receipt(request_id) DEFERRABLE INITIALLY DEFERRED,
+            candidate TEXT
+        )""",
+    ),
 )
 
 
