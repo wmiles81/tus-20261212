@@ -394,11 +394,31 @@ def batch(run, monkeypatch, passphrase):
             return TestClient(self.owner.app, base_url=str(self.owner.base_url),
                               headers={"Origin": self.owner.headers["Origin"]})
 
+        def register(self, machine):
+            body = dict(role="companion", device=machine, scope=[], machine=machine, passphrase=passphrase)
+            code = self.owner.post("/api/enroll", json=body).json()["code"]
+            from contextlib import closing
+            with closing(self.client()) as client:
+                assert client.post("/api/pair", json={"code": code}).is_success
+
+        def sample(self, code):
+            from hashlib import sha256, shake_256
+            from io import BytesIO
+
+            header = b"YUV4MPEG2 W64 H64 F24:1 Ip A1:1 C420jpeg\n"
+            source = BytesIO(header)
+            source.seek(0, 2)
+            for index in range(288):
+                seed = b"TUS sample v1:" + code.encode() + index.to_bytes(2, "big")
+                source.write(b"FRAME\n" + shake_256(seed).digest(4096) + b"\x80" * 2048)
+            first = 24 * (int.from_bytes(sha256(code.encode()).digest(), "big") % 12)
+            source.seek(len(header) + first * (6 + 6144))
+            return sha256(header + source.read(24 * (6 + 6144))).hexdigest()
+
         def pair(self, machine):
-            from tus.batches import sample_digest
             client = self.client()
             code = self.challenge(machine)
-            data = dict(code=code, profile=self.preview()["profile"], sample_sha256=sample_digest(code))
+            data = dict(code=code, profile=self.preview()["profile"], sample_sha256=self.sample(code))
             response = client.post("/api/worker/pair", json=data)
             assert response.is_success, response.text
             assert client.post("/api/worker/pair", json=data).status_code == 403
@@ -438,6 +458,8 @@ def batch(run, monkeypatch, passphrase):
 
     trial = Batch()
     monkeypatch.setattr(impact, "utc_now", lambda: trial.now)
+    for host in ("machine-one", "machine-two", "machine-three"):
+        trial.register(host)
     trial.workers = [trial.pair("machine-one"), trial.pair("machine-two")]
     yield trial
     for client in trial.workers:

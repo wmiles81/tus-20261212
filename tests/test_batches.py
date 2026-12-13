@@ -46,14 +46,13 @@ def test_no_client_authority(batch, operator):
 
 
 def test_wrong_sample_and_expired_code(batch):
-    from tus.batches import sample_digest
     code = batch.challenge("machine-three")
     body = dict(code=code, profile=batch.preview()["profile"], sample_sha256="0" * 64)
     assert batch.client().post("/api/worker/pair", json=body).status_code == 403
     code = batch.challenge("machine-three")
     body["code"] = code
     batch.advance(301)
-    body["sample_sha256"] = sample_digest(code)
+    body["sample_sha256"] = batch.sample(code)
     assert batch.client().post("/api/worker/pair", json=body).status_code == 403
 
 
@@ -64,6 +63,14 @@ def test_compute_screen(batch, work_page, passphrase):
     page.get_by_role("link", name="Compute", exact=True).click()
     expect(page.locator("main")).to_contain_text("clip-12.y4m")
     expect(page.locator("main")).to_contain_text("machine-two")
+    page.get_by_text("Enroll a local worker", exact=True).click()
+    machines = page.get_by_role("combobox", name="Registered machine")
+    expect(machines.locator('option[value="machine-three"]')).to_have_count(1)
+    expect(machines.locator('option[value="machine-one"]')).to_have_count(0)
+    machines.select_option("machine-three")
+    page.get_by_label("Owner confirmation passphrase").first.fill(passphrase)
+    page.get_by_role("button", name="Issue worker code").click()
+    expect(page.locator("#notice")).to_contain_text("machine-three")
     page.get_by_label("Owner confirmation passphrase").last.fill(passphrase)
     page.get_by_role("button", name="Authorize 12 clips").click()
     expect(page.locator("#notice")).to_contain_text("authorized")
@@ -105,3 +112,19 @@ def test_exact_manifest_and_earlier_deadline(batch):
     assert response.json()["lease_expiry"] == deadline
     batch.advance(7)
     assert batch.claim(2, worker=1) == 403
+
+
+def test_only_registered_machines(batch):
+    profile = batch.preview()["profile"]
+    assert batch.confirm(batch.body("worker.enroll", machine="machine-fresh", profile=profile)).status_code == 403
+    assert batch.confirm(batch.body("worker.enroll", machine="machine-one", profile=profile)).status_code == 409
+    assert batch.authorize() == 200
+    lost = dict(batch.body("machine.lost"), target="machine-one", version=0)
+    assert batch.confirm(lost).is_success
+    assert batch.claim(1) == 403
+    assert batch.claim(1, worker=1) == 200
+
+
+def test_challenge_specific_sample():
+    from tus.batches import sample_digest
+    assert len({sample_digest(str(n).zfill(43)) for n in range(13)}) == 13

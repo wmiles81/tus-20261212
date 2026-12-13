@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -40,7 +39,13 @@ LIMITS = {"cpu_seconds": PROFILE["cpu_seconds"], "memory_bytes": PROFILE["memory
 
 def sample_digest(code):
     first = 24 * (int(access._digest(code), 16) % 12)
-    return hashlib.sha256(synthetic(first, 24)).hexdigest()
+    # Compute just the expected slice. The worker generates and extracts
+    # the entire challenge-specific input using its advertised tool.
+    digest = hashlib.sha256(HEADER)
+    for n in range(first, first + 24):
+        seed = b"TUS sample v1:" + code.encode("ascii") + n.to_bytes(2, "big")
+        digest.update(b"FRAME\n" + hashlib.shake_256(seed).digest(4096) + bytes([128]) * 2048)
+    return digest.hexdigest()
 
 
 def _require(valid, message="Outside the supervised clip grant.", status=403):
@@ -53,8 +58,8 @@ def enroll(db, principal, command):
     host = data.get("machine")
     _require(isinstance(host, str) and MACHINE_ID.fullmatch(host)
              and command_digest(data) == command_digest(dict(machine=host, profile=PROFILE)))
-    db.execute("INSERT OR IGNORE INTO machine(id) VALUES (?)", (host,))
-    _require(machine_available(db, host))
+    _require(machine_available(db, host) and db.execute(
+        "SELECT 1 FROM device WHERE machine=?", (host,)).fetchone(), "Choose a registered machine.")
     now = impact.utc_now()
     code = access._token()
     saved = db.execute("""INSERT INTO compute_host(machine,profile,issuer,issuer_version,challenge,expires)
@@ -143,7 +148,11 @@ def preview(db, principal, target):
         "SELECT * FROM compute_grant WHERE commission_id=? ORDER BY rowid DESC", (target,))]
     attempts = [dict(a) for a in db.execute("""SELECT a.* FROM compute_attempt a JOIN compute_grant g ON g.id=a.grant_id
                                               WHERE g.commission_id=? ORDER BY a.rowid DESC""", (target,))]
-    return dict(profile=PROFILE, hosts=machines, grants=grants, attempts=attempts,
+    registered = [dict(m) for m in db.execute("""
+        SELECT m.id,group_concat(DISTINCT d.label) AS labels FROM machine m JOIN device d ON d.machine=m.id
+        LEFT JOIN compute_host h ON h.machine=m.id
+        WHERE m.lost_at IS NULL AND h.credential IS NULL GROUP BY m.id ORDER BY m.id""")]
+    return dict(profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
                 manifest=manifest(principal, target, row["version"], verified, deadline))
 
 

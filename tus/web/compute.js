@@ -10,7 +10,7 @@ function confirmation(row, action, label, payload, ...fields) {
 const details = value => node("pre", JSON.stringify(value, null, 2));
 
 export async function compute(panel, row) {
-  const {profile, hosts, grants, attempts, manifest} = await api("/api/compute/" + row.id);
+  const {profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
   if (!panel.isConnected) return;
   document.title = "Compute · " + row.id + " · TUS";
   row = {...row, version: manifest.version};
@@ -21,10 +21,16 @@ export async function compute(panel, row) {
       " · Last contact " + (h.last_contact || "unknown") +
       (h.task_id ? " · Task " + h.task_id + " · " + h.state + " · Lease ends " + h.lease_expiry : "")));
   }
-  panel.append(group("Enroll a local worker", node("p", "Use the registered machine ID for this Mac. Review its limits before pairing."),
-    details(profile), confirmation(row, "worker.enroll", "Issue worker code",
-      data => ({profile, machine: data.get("machine").trim()}),
-      field("Machine ID", "machine", "machine-" + crypto.randomUUID().replaceAll("-", "")))));
+  if (registered.length) {
+    const machines = Object.assign(node("select"), {name: "machine", required: true});
+    machines.add(new Option("Choose this Mac", ""));
+    for (const {id, labels} of registered) machines.add(new Option(labels + " · " + id, id));
+    panel.append(group("Enroll a local worker", node("p", "Select this Mac’s existing registration and review its limits."),
+      details(profile), confirmation(row, "worker.enroll", "Issue worker code",
+        data => ({profile, machine: data.get("machine")}), node("label", "Registered machine", machines))));
+  } else {
+    panel.append(node("p", "No additional registered machines are available for pairing."));
+  }
   if (grants.length) panel.append(node("h2", "Grant history"));
   for (const grant of grants) {
     panel.append(group(grant.id + " · " + (grant.revoked ? "revoked" : "deadline " + grant.manifest.deadline),
