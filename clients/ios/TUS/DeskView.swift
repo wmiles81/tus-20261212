@@ -23,7 +23,13 @@ struct DeskView: View {
 // Return only the status. The page retains both proof and session data.
 // A rejection can only uncover a cleared pairing form, never the old workspace.
 let refreshScript = """
-    if (document.hidden || !window.TUS) return 0;
+    // didFinish can precede execution of deferred Desk modules on a cold launch.
+    const deadline = performance.now() + 10000;
+    while (!document.hidden && typeof window.TUS?.resume !== "function") {
+        if (performance.now() >= deadline) return 0;
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (document.hidden) return 0;
     await window.TUS.resume(null);
     const proof = localStorage.getItem("tus-proof");
     const response = await fetch("/api/session", {

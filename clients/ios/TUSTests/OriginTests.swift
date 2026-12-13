@@ -56,7 +56,25 @@ final class OriginTests: XCTestCase {
     }
 
     @MainActor
-    func testForegroundSessionInWebKit() async throws {
+    func testDelayedDeskModuleInWebKit() async throws {
+        let web = WKWebView()
+        let delayed = """
+            const window = {};
+            setTimeout(() => { window.TUS = {resume: async () => {}} }, 120);
+            const localStorage = {getItem: () => null};
+            const fetch = async () => ({status: 401});
+            const document = {
+                hidden: false, documentElement: {hasAttribute: () => false},
+                querySelector: selector => ({hidden: selector === "#session", hasChildNodes: () => false})
+            };
+            """
+        let status = try await web.callAsyncJavaScript(delayed + "\n" + refreshScript,
+            arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(status as? Int, 401, "Cold launch waited for the pairing module")
+    }
+
+    @MainActor
+    func testForegroundStatusesInWebKit() async throws {
         let web = WKWebView()
         let fixture = """
             let resumed = false;
