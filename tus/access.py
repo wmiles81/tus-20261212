@@ -117,7 +117,8 @@ def _session_digest(cookie: str, proof: str) -> str:
 
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
 ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost", "delegation.set", "appointment.set"}
-OWNER_ACTIONS = ADMIN | {
+SERVICE_ACTIONS = {"service.record", "service.check", "service.link"}
+OWNER_ACTIONS = ADMIN | SERVICE_ACTIONS | {
     "management", "budget.set", "pitch.pass", "release.authorize", "read", "commission.create", "commission.revise",
     "dispatch.stop", "dispatch.resume", "decision.accept", "decision.return", "decision.defer", "decision.cancel",
 }
@@ -260,7 +261,7 @@ ROLE_ACTIONS = {
     "observer": {"read"},
     "inspector-general": {"read", "oversight.report"},
 }
-MANAGEMENT = ADMIN | {"management", "budget.set", "pitch.pass", "release.authorize"}
+MANAGEMENT = ADMIN | SERVICE_ACTIONS | {"management", "budget.set", "pitch.pass", "release.authorize"}
 GLOBAL = MANAGEMENT | {"commission.create", "dispatch.stop", "dispatch.resume"}
 
 

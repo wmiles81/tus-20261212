@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
+from . import impact
 from .access import Principal, check
 from .attempts import CLOSED, _time, current_candidate, db_home, interrupt, retire
 from .directory import SPECIALISTS
@@ -44,12 +45,20 @@ def _forecast_blockers(work):
     return blockers
 
 
-def assess(db, target, brief):
+def assess(db, target, brief, state=None):
     candidate = current_candidate(db, target)
     if not candidate or "variant" not in candidate:
         return None
 
     blockers, advisories = [], []
+    if state is None:
+        state = impact.impact(db, target, impact.utc_now())
+    if "digest" in state:
+        candidate["impact_digest"] = state["digest"]
+    if state.get("restricted"):
+        blockers.append("Use a device with access to all required service evidence.")
+    if state["blocked"]:
+        blockers.append("Required service evidence or monitoring needs attention.")
     required = SPECIALISTS.keys()
     if "route" in brief:
         required = {brief["resident"]} if brief["route"] == "lead" else set()
@@ -102,11 +111,19 @@ def decide(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
     row = db.execute("SELECT brief,status FROM commission WHERE id=?", (target,)).fetchone()
     if not row or row["status"] in CLOSED:
         raise HTTPException(409, "An open commission is required.")
-    candidate = assess(db, target, json.loads(row["brief"]))
+    state = impact.impact(db, target, impact.utc_now())
+    if action == "decision.accept":
+        for source in state["sources"]:
+            check(db, principal, "read", source["source"])
+    candidate = assess(db, target, json.loads(row["brief"]), state)
     if candidate:
         keys = {"revision", "variant", "purpose"}
         if type(data.get("revision")) is not int or any(data.get(k) != candidate[k] for k in keys):
             raise HTTPException(409, "Confirm the current reviewed revision, variant and purpose.")
+        if action == "decision.accept" and "impact_digest" in candidate:
+            if data.get("impact_digest") != candidate["impact_digest"]:
+                raise HTTPException(409, "Review the latest service evidence before approval.")
+            keys.add("impact_digest")
         extra = {"decision.return": {"change"}, "decision.accept": {"acknowledged"}}
         if set(data) - keys - extra.get(action, set()):
             raise HTTPException(422, "Unexpected decision fields.")

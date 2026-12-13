@@ -191,6 +191,8 @@ MIGRATIONS = (
             commission_id TEXT UNIQUE REFERENCES commission(id)
         )""",
     ),
+    ("""CREATE INDEX service_events ON receipt(target,version)
+        WHERE action IN ('service.record','service.check','service.link')""",),
 )
 
 

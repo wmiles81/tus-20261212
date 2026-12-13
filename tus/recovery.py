@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from . import impact
 from .access import recovery_proof
 from .attempts import interrupt
 from .db import (DEFAULT_HOME, MIGRATIONS, SYNC_DIRECTORIES, _system_path, connect, directory_lock, home_lock, migrate,
@@ -203,5 +204,12 @@ def restore(backup: Path, fresh_home: Path) -> dict:
             for item in cl01["operator_work"]:
                 if item["status"] not in ("historical", "verified"):
                     affected[f"operator_work/{item['name']}/{item['work']}"] = item["status"]
-            return {**gaps, "dependent_work": {"CL01": affected} if any(gaps.values()) else {},
+            dependent = {"CL01": affected} if any(gaps.values()) else {}
+            with closing(connect(fresh_home)) as db:
+                now = impact.utc_now()
+                for (target,) in db.execute("SELECT id FROM commission"):
+                    state = impact.impact(db, target, now)
+                    if state["blocked"]:
+                        dependent[target] = {key: state[key] for key in ("evidence", "monitor")}
+            return {**gaps, "dependent_work": dependent,
                     "interrupted": interrupted, "dispatch_blocked": True, "recovery_required": True}

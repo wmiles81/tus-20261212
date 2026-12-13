@@ -1,3 +1,4 @@
+import {servicePanel, serviceStatus} from "./impact.js";
 import {api, watchDispatch, post, command, link, node, styled, group, session, workspace, field, form, button} from "./main.js";
 import {showAgents, agentsButton, names, files, describe, timestamp} from "./agents.js";
 import {exchange} from "./operator.js";
@@ -29,6 +30,7 @@ function desk(rows) {
   for (const row of [...rows].sort((a,b) => Number(b.status === "reviewed") - Number(a.status === "reviewed"))) {
     list.append(styled("div", "project", projectLink(row), node("span", next[row.status] || "Operator follow-up"),
       styled("strong", "state", row.status + " · v" + row.version)));
+    if (row.impact) list.append(serviceStatus(row.impact));
   }
   return list;
 }
@@ -122,7 +124,7 @@ function decisions(row) {
       return label;
     });
     if (can("decision.accept") && !c.blockers.length) section.append(form("Approve", data =>
-      confirm(row, "decision.accept", {...target, acknowledged: data.getAll("note")}, "Confirm approval",
+      confirm(row, "decision.accept", {...target, impact_digest: c.impact_digest, acknowledged: data.getAll("note")}, "Confirm approval",
         "Close this recommendation. Approval launches no work, publication, spending or messages."),
     node("p", "Approval closes the recommendation only. Acknowledge each gap and objection."), ...checks));
     if (can("decision.return")) section.append(group("Send back", form("Request revision", data =>
@@ -137,7 +139,7 @@ function decisions(row) {
   return section;
 }
 
-export async function openCommission(id) {
+export async function openCommission(id, rows) {
   const panel = node("div");
   workspace.append(panel);
   const row = await api("/api/commissions/" + id);
@@ -163,6 +165,7 @@ export async function openCommission(id) {
     node("h1", row.title), node("p", b.purpose), control, node("small", "Latest · " + latest.action + " · " + timestamp(latest.at)),
     dispatch,
     ...waiting.map(a => node("strong", names[a.resident] + " / " + a.number + " ")), brief));
+  servicePanel(panel, row, rows, closed(row));
   const decision = row.decisions.at(-1);
   const latestBrief = row.history.findLast(event => event.action.startsWith("commission."));
   if (decision?.action === "decision.return" && decision.version > latestBrief.version) {
@@ -295,7 +298,7 @@ export async function routeWork(target, rows, historical, created) {
   nav.append(button("Refresh", () => location.reload()));
   const project = rows.find(r => r.id === target);
   const scope = rows.find(r => "agents/" + r.id === target);
-  if (project) return openCommission(target);
+  if (project) return openCommission(target, rows);
   if (scope || target === "agents") {
     document.title = "Agents · TUS";
     if (scope) nav.append(projectLink(scope), link("agents", "All commissions"));

@@ -438,6 +438,8 @@ async function load() {
     $("#limits").textContent = session.role + " · Device " + session.device.slice(0, 6) +
       (session.allowed_actions.includes("management") ? " · Management · CL01 read-only" :
         " · " + (session.scope?.join(", ") || "All commissions") + " · " + session.allowed_actions.join(", "));
+    const affected = desk.commissions.filter(row => row.impact?.blocked).length;
+    if (affected) $("#limits").textContent += " · Service review needed on " + affected + " commission(s)";
     if (owner && !session.scope) {
       const backup = desk.last_verified_backup;
       $("#limits").textContent += " · Last verified backup " +

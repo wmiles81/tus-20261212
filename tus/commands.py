@@ -3,12 +3,12 @@
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
 
-from .access import LIVE_ID, OWNER_ACTIONS, OPERATOR_ACTIONS, Principal, access_db, check, scope_for
+from . import impact
+from .access import SERVICE_ACTIONS, LIVE_ID, OWNER_ACTIONS, OPERATOR_ACTIONS, Principal, access_db, check, scope_for
 from .attempts import CLOSED, attempts_for, interrupt, record_attempt, retire, stop_info
 from .db import record_audit
 from .decisions import assess, decide, decisions_for
@@ -114,6 +114,8 @@ def _apply(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
         if not current or current["status"] in CLOSED:
             raise HTTPException(409, "An open commission is required.")
         return _brief(db, target, command["payload"], revise=True)
+    if action in SERVICE_ACTIONS:
+        return impact.validate_service(db, command, current, impact.utc_now())
     if action.startswith("decision."):
         return decide(db, principal, command)
     if action.startswith(("attempt.", "dispatch.")):
@@ -177,7 +179,7 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                               VALUES (?,?,?,?,?,?,?,?)""",
                            (request_id, principal.actor, principal.device, digest, target, version, action, status))
                 db.execute("INSERT INTO history(request_id,at,payload) VALUES (?,?,?)",
-                           (request_id, datetime.now(timezone.utc).isoformat(), canonical(command["payload"])))
+                           (request_id, impact.utc_now().isoformat(), canonical(command["payload"])))
                 check(db, principal, action, target)
                 audit.update(revision=str(version))
                 record_audit(db, action, target, "granted", grant=principal.role, **audit)
@@ -199,7 +201,17 @@ def summaries(db, principal):
     allowed = scope_for(db, principal)
     rows = db.execute("""SELECT commission.id,project.name AS title,status,version
                          FROM commission JOIN project ON project.id=commission.project_id ORDER BY commission.id""")
-    return [dict(row) for row in rows if allowed is None or row["id"] in allowed]
+    result = []
+    now = impact.utc_now()
+    for row in rows:
+        if allowed is not None and row["id"] not in allowed:
+            continue
+        item = dict(row)
+        state = impact.impact(db, row["id"], now)
+        if "digest" in state:
+            item["impact"] = impact.visible(state, allowed)
+        result.append(item)
+    return result
 
 
 def detail(db, principal, target):
@@ -208,11 +220,15 @@ def detail(db, principal, target):
     row = db.execute("SELECT * FROM commission WHERE id=?", (target,)).fetchone()
     if not row:
         raise HTTPException(404, "Commission not found.")
+    allowed = scope_for(db, principal)
+    state = impact.visible(impact.impact(db, target, impact.utc_now()), allowed)
     brief = json.loads(row["brief"])
     tasks = db.execute("SELECT * FROM task WHERE commission_id=? ORDER BY rowid", (target,))
     history = db.execute("""SELECT request_id,actor,device,at,action,status,version,payload
                             FROM history JOIN receipt USING(request_id) WHERE target=? ORDER BY version""", (target,))
     return {**dict(row), "title": brief["project"], "brief": brief, "tasks": [dict(t) for t in tasks],
-            "history": [dict(h, payload=json.loads(h["payload"])) for h in history if h["action"] not in PRIVATE],
-            **stop_info(db), "attempts": attempts_for(db, target), "candidate": assess(db, target, brief),
+            "history": [dict(h, payload=json.loads(h["payload"])) for h in history if h["action"] not in PRIVATE
+                        and (allowed is None or h["action"] != "service.link")],
+            "impact": state,
+            **stop_info(db), "attempts": attempts_for(db, target), "candidate": assess(db, target, brief, state),
             "decisions": decisions_for(db, target)}
