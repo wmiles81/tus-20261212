@@ -2,8 +2,24 @@ import {node, styled, field, form, command, group, session, link} from "./main.j
 import {files, names, timestamp} from "./agents.js";
 
 export function serviceStatus(state) {
-  return styled("strong", state.blocked ? "warning" : "",
-    "Evidence " + state.evidence + " · Monitor " + state.monitor);
+  const label = styled("strong", state.blocked ? "warning" : "");
+  label.setAttribute("aria-live", "polite");
+  const sources = state.sources || [state];
+  const expiry = Math.min(...sources.map(s => Date.parse(s.expires_at)));
+  const check = Math.min(...sources.map(s => Date.parse(s.next_check)));
+  function update() {
+    const now = Date.now();
+    const evidence = state.evidence === "current" && now >= expiry ? "stale" : state.evidence;
+    const monitor = state.monitor === "current" && now >= check ? "unknown" : state.monitor;
+    label.textContent = (state.sources ? "" : state.source + " · ") + "Evidence " + evidence + " · Monitor " + monitor;
+    if (evidence === "stale" || monitor === "unknown") label.className = "warning";
+    const next = Math.min(evidence === "current" ? expiry : Infinity, monitor === "current" ? check : Infinity);
+    if (Number.isFinite(next)) setTimeout(() => {
+      if (label.isConnected) update();
+    }, Math.min(next - now, 60000));
+  }
+  update();
+  return label;
 }
 
 function choice(label, name, entries) {
@@ -28,8 +44,8 @@ export function servicePanel(panel, row, rows, closed) {
       section.append(node("h3", link(s.source, s.source + " · " + s.provider + " · v" + s.revision)),
         node("p", "KDSPY · " + s.marketplace + " · " + s.query + " · Collected " + s.collected +
           " · Sales estimate · " + s.estimate),
-        node("p", "Evidence " + s.evidence + " · Expires " + timestamp(s.expires_at) +
-          " · Monitor " + s.monitor + " · Owner observation " + timestamp(s.observed_at) +
+        node("p", serviceStatus(s), " · Expires " + timestamp(s.expires_at) +
+          " · Owner observation " + timestamp(s.observed_at) +
           " · Next check " + timestamp(s.next_check)),
         node("p", "Fallback · " + s.fallback));
       if (s.file) section.append(files(s.source, [s.file]));

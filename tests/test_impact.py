@@ -206,6 +206,7 @@ def test_replace_closed_provider(sample, enroll, work_page):
     for fields in (dict(replaces=dict(sample.pin, revision=1)), dict(impact_digest="wrong"), dict(successor_digest="wrong")):
         assert run.send("service.link", **dict(replacement, **fields)).status_code == 409
     p = work_page
+    p.clock.install(time=sample.clock.now)
     p.goto(p.url.split("#")[0] + "#C1")
     p.get_by_text("Replace required source", exact=True).click(timeout=5000)
     p.get_by_role("button", name="Confirm source replacement").click()
@@ -220,3 +221,20 @@ def test_replace_closed_provider(sample, enroll, work_page):
     assert run.read()["impact"]["blocked"]
     run.target = "C2"
     assert run.read()["decisions"] == decision
+
+
+def test_open_service_deadline_preserves_form(sample, work_page):
+    from playwright.sync_api import expect
+
+    p = work_page
+    p.clock.install(time=sample.deadline - timedelta(seconds=10))
+    p.get_by_role("link", name="C2 · Series research").first.click()
+    expect(p.get_by_text("Record KDSPY evidence", exact=True)).to_be_visible()
+    expect(p.get_by_text("Evidence current · Monitor current", exact=True)).to_be_visible()
+    p.get_by_text("Record KDSPY evidence", exact=True).click()
+    p.get_by_label("Marketplace").fill("Unsent")
+    sample.clock.now = sample.deadline
+    p.clock.fast_forward(16000)
+    expect(p.locator("#workspace")).to_contain_text("Evidence stale · Monitor unknown")
+    expect(p.locator("#workspace")).not_to_contain_text("Evidence current · Monitor current")
+    expect(p.get_by_label("Marketplace")).to_have_value("Unsent")

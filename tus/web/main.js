@@ -33,7 +33,9 @@ async function request(path, options = {}) {
     ...options, headers, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
     signal: options.signal || AbortSignal.timeout(10000),
   });
-  if (response.status === 401) showPair();
+  if (response.status === 401 || (response.status === 403 && url.pathname === "/api/session")) {
+    if (proof === localStorage.getItem(proofKey)) showPair();
+  }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
     throw Object.assign(new Error(problem.detail || "Request failed"), {status: response.status});
@@ -45,13 +47,22 @@ export async function api(path, options = {}) {
   return (await request(path, options)).json();
 }
 
+function clearPrivateView() {
+  clearPreviews();
+  workspace.replaceChildren();
+  message = "";
+  created = null;
+  notice.replaceChildren();
+  $("#limits").textContent = $("#verified").textContent = $("#connection").textContent = "";
+  $("#session").hidden = notice.hidden = true;
+}
+
 function showPair() {
   generation++;
   permission = null;
   session = null;
-  clearPreviews();
-  workspace.replaceChildren();
-  $("#session").hidden = error.hidden = $("#notice").hidden = true;
+  clearPrivateView();
+  error.hidden = true;
   pair.hidden = false;
   document.title = "Pair browser · TUS";
   $("#code").focus();
@@ -351,6 +362,26 @@ function recorded(row) {
   return [row.target, row.action, row.status, "v" + row.version, "Receipt " + row.request_id].join(" · ");
 }
 
+function unresolvedReceipt(key) {
+  const id = sessionStorage.getItem(key);
+  const result = node("span", "Access changed. Outcome unknown. Check with the Owner before retrying.");
+  const check = button("Check receipt", async () => {
+    check.disabled = true;
+    try {
+      const row = await api("/api/receipts/" + encodeURIComponent(id));
+      if (!check.isConnected) return;
+      sessionStorage.removeItem(key);
+      result.textContent = [row.target, row.action, row.status, "v" + row.version].join(" · ");
+      check.remove();
+    } catch (failure) {
+      result.textContent = failure.status === 403 ? "Access still restricted. Check with the Owner." :
+        "Unable to verify. Check with the Owner before retrying.";
+      check.disabled = false;
+    }
+  });
+  return node("p", result, " · Receipt " + id + " ", check);
+}
+
 async function reconcile() {
   const key = pendingKey();
   const id = sessionStorage.getItem(key);
@@ -359,6 +390,12 @@ async function reconcile() {
   try {
     message = recorded(await api("/api/receipts/" + encodeURIComponent(id)));
   } catch (failure) {
+    if (failure.status === 403) {
+      // Keep each denied lookup separate from the next command, even after a reload.
+      sessionStorage.setItem(key + "-unresolved-" + id, id);
+      sessionStorage.removeItem(key);
+      return;
+    }
     if (failure.status !== 404) throw failure;
     message = "No receipt found for " + id + ". Check the latest history before making a fresh choice.";
   }
@@ -422,6 +459,7 @@ async function load() {
   try {
     const principal = await api("/api/session");
     if (current !== generation) return;
+    if (session && (principal.device !== session.device || principal.version !== session.version)) clearPrivateView();
     session = principal;
     pair.hidden = true;
     await reconcile();
@@ -460,7 +498,9 @@ async function load() {
       $("#content").focus();
       window.scrollTo(0, 0);
     }
-    if (message) announce(message);
+    const prefix = pendingKey() + "-unresolved-";
+    const unresolved = Object.keys(sessionStorage).filter(k => k.startsWith(prefix));
+    if (message || unresolved.length) announce(message, ...unresolved.map(unresolvedReceipt));
     message = "";
     lockCommands();
   } catch (failure) {
@@ -487,12 +527,12 @@ async function heartbeat() {
   const current = generation, token = ++beat;
   const watching = permission;
   try {
+    const fresh = await api("/api/session");
+    if (current !== generation || token !== beat) return;
+    if (fresh.device !== session.device || fresh.version !== session.version) return load();
     if (watching) {
       const reason = await watching.check();
       if (current === generation && token === beat && reason) holdDispatch(reason);
-    } else {
-      const fresh = await api("/api/session");
-      if (current === generation && (fresh.device !== session.device || fresh.version !== session.version)) await load();
     }
   } catch (failure) {
     if (current === generation && token === beat && failure.status !== 401) disconnected();

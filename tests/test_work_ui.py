@@ -254,3 +254,72 @@ def test_operator_agents_stop(work_page, run, browser, passphrase):
         op.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(op.get_by_text("Do not launch", exact=False)).to_be_visible()
         expect(op.get_by_text("Dispatch enabled", exact=False)).to_have_count(0)
+
+
+def change_browser(owner, passphrase, action, **payload):
+    from uuid import uuid4
+
+    devices = owner.get("/api/devices").json()["devices"]
+    device = next(d for d in devices if d["label"] == "test-browser")
+    body = dict(action=action, payload=payload, version=device["version"],
+                target=device["id"], request_id=uuid4().hex)
+    assert owner.post("/api/confirm", json=dict(command=body, passphrase=passphrase)).is_success
+    assert owner.post("/api/commands", json=body).is_success
+
+
+def test_revoked_browser_can_pair_again(work_page, run, passphrase):
+    p = work_page
+    open_trial(p)
+    expect(p.locator("#workspace h1")).to_have_text("Series research")
+    change_browser(run.owner, passphrase, "device.revoke")
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator("#pair")).to_be_visible()
+    expect(p.locator("#workspace")).to_be_empty()
+    expect(p.locator("#session")).to_be_hidden()
+    expect(p.locator("#error")).to_be_hidden()
+    code = run.owner.post("/api/enroll", json={
+        "role": "owner", "device": "replacement", "scope": [], "passphrase": passphrase,
+    }).json()["code"]
+    p.get_by_label("Pairing code").fill(code)
+    p.get_by_label("Pairing code").press("Enter")
+    expect(p.locator("#workspace h1")).to_have_text("Series research")
+
+
+def test_lost_reply_with_narrower_access(drop_reply, run, brief, passphrase):
+    p = drop_reply.page
+    assert run.owner.post("/api/commands", json=dict(brief, target="C2", request_id="second")).is_success
+    writes = []
+    p.on("request", lambda r: writes.append(r.post_data_json["request_id"]) if r.url.endswith("/api/commands") else None)
+    drop_reply.confirm_approval()
+    expect(p.locator("#notice")).to_contain_text("Checking receipt")
+    change_browser(run.owner, passphrase, "device.set", scope=["C2"], ceiling=["read"])
+    p.unroute("**/api/receipts/*")
+    button(p, "Retry").click()
+    expect(p.locator("#notice")).to_contain_text("Access changed")
+    expect(p.locator("#notice")).to_contain_text(writes[0])
+    for _ in range(2):
+        expect(p.locator("#error")).to_be_hidden()
+        expect(p.locator("#workspace")).to_contain_text("C2 · Series research")
+        expect(p.locator("#workspace")).not_to_contain_text("C1")
+        p.reload()
+    expect(p.locator("#session")).to_be_visible()
+    assert p.evaluate("Object.values(sessionStorage)") == writes
+    change_browser(run.owner, passphrase, "device.set", scope=["C1"], ceiling=["read"])
+    p.reload()
+    button(p, "Check receipt").click()
+    expect(p.locator("#notice")).to_contain_text("accepted")
+    assert p.evaluate("sessionStorage.length") == 0
+    assert len(writes) == len(drop_reply.read()["decisions"]) == 1
+
+
+def test_action_denial_keeps_paired_session(work_page):
+    p = work_page
+    p.get_by_role("link", name="New commission").first.click()
+    p.get_by_label("Project name").fill("Research")
+    p.get_by_label("Owner brief").fill("Unsent brief")
+    p.route("**/api/commands", lambda route: route.fulfill(status=403, json={"detail": "Action denied."}))
+    button(p, "Issue brief").click()
+    expect(p.locator("#notice")).to_contain_text("Action denied.")
+    expect(p.locator("#pair")).to_be_hidden()
+    expect(p.locator("#session")).to_be_visible()
+    expect(p.get_by_label("Owner brief")).to_have_value("Unsent brief")

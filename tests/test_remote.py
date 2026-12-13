@@ -26,13 +26,13 @@ def remote(owner, passphrase, monkeypatch):
         def register(self, origin=ORIGIN):
             self.config.write_text(json.dumps({"origin": origin}))
 
-        def issue(self):
-            return owner.post("/api/enroll", json=dict(role="companion", device="second Mac",
+        def issue(self, role="companion"):
+            return owner.post("/api/enroll", json=dict(role=role, device="second Mac",
                               machine="machine-second", scope=[], passphrase=passphrase)).json()["code"]
 
-        def pair(self):
+        def pair(self, role="companion"):
             c = client(owner.app)
-            result = c.post("/api/pair", json={"code": self.issue()})
+            result = c.post("/api/pair", json={"code": self.issue(role)})
             assert result.status_code == 200, result.text
             cookie = result.headers["set-cookie"].lower()
             assert all(flag in cookie for flag in ["secure", "httponly", "samesite=strict", "path=/"])
@@ -44,18 +44,13 @@ def remote(owner, passphrase, monkeypatch):
             self.config.write_text("{")
             return owner.get("/api/desk").status_code, client(owner.app).get("/").status_code
 
-        def foreign_origin_write(self):
+        def pair_readers(self):
             self.register()
             self.mac = self.pair()
             self.browser = self.pair()
             session = self.mac.get("/api/session").json()
             assert session["allowed_actions"] == ["read"]
             self.device = session["device"]
-            return self.mac.post("/api/commands", json={}, headers={
-                "Origin": "https://desk.test.example", "X-TUS-CSRF": session["csrf"]}).status_code
-
-        def without_csrf(self):
-            return self.mac.post("/api/commands", json={}).status_code
 
         def paired_read(self):
             response = self.mac.get("/api/evidence/07A")
@@ -83,10 +78,22 @@ def remote(owner, passphrase, monkeypatch):
 
 def test_remote_boundary(remote):
     assert remote.invalid_config() == (200, 403)
-    assert remote.foreign_origin_write() == 403
-    assert remote.without_csrf() == 403
+    remote.pair_readers()
     assert remote.paired_read() == 200
     assert remote.revoked_read() == 403
+
+
+def test_remote_write_headers(remote, brief):
+    remote.register()
+    writer = remote.pair("owner")
+    session = writer.get("/api/session").json()
+    assert brief["action"] in session["allowed_actions"]
+    csrf = {"X-TUS-CSRF": session["csrf"]}
+    foreign = {**csrf, "Origin": "https://desk.test.example"}
+    assert writer.post("/api/commands", json=brief, headers=foreign).status_code == 403
+    assert writer.post("/api/commands", json=brief).status_code == 403
+    assert writer.get("/api/receipts/" + brief["request_id"]).status_code == 404
+    assert writer.post("/api/commands", json=brief, headers=csrf).json()["status"] == "queued"
 
 
 def test_configuration(remote, owner):
@@ -178,5 +185,6 @@ def test_remote_browser(page, remote, owner):
     expect(page.locator("#verified")).to_contain_text("Last verified")
     remote.config.unlink()
     page.evaluate("window.dispatchEvent(new Event('focus'))")
-    expect(page.locator("#error")).to_be_visible()
+    expect(page.locator("#pair")).to_be_visible()
+    expect(page.locator("#workspace")).to_be_empty()
     assert owner.get("/api/desk").is_success
