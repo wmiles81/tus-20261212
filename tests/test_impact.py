@@ -174,3 +174,49 @@ def test_recovery_requires_explicit_relink(sample):
     assert not run.read()["impact"]["blocked"]
     run.target = "C3"
     assert run.read()["impact"]["blocked"]
+
+
+def test_replace_closed_provider(sample, enroll, work_page):
+    from playwright.sync_api import expect
+
+    run = sample.run
+    run.target = "C2"
+    assert run.send("decision.accept", impact_digest=run.read()["impact"]["digest"]).is_success
+    decision = run.read()["decisions"]
+    sample.clock.now = sample.deadline
+    expiry = (sample.deadline + timedelta(hours=2)).isoformat()
+    assert run.send("service.check", next_check=expiry).is_success
+    assert run.read()["impact"]["blocked"]
+    run.target = "C4"
+    restricted = run.operator
+    run.operator = enroll(run.owner, "operator", "replacement", ["C4"])
+    run.seed(discovery={"gaps": []})
+    artifact = run.read()["candidate"]["contributions"]["discovery"]["manifest"][2]["id"]
+    result = run.send("service.record", **dict(sample.record, artifact=artifact, expires_at=expiry, next_check=expiry))
+    assert result.is_success
+    successor = run.read()["impact"]["digest"]
+    run.operator = restricted
+    run.target = "C1"
+    before = run.read()["impact"]
+    assert before["blocked"]
+    replacement = dict(source="C4", revision=result.json()["version"], replaces=sample.pin,
+                       impact_digest=before["digest"], successor_digest=successor)
+    command = run.command("service.link", **replacement)
+    assert restricted.post("/api/commands", json=command).status_code == 403
+    for fields in (dict(replaces=dict(sample.pin, revision=1)), dict(impact_digest="wrong"), dict(successor_digest="wrong")):
+        assert run.send("service.link", **dict(replacement, **fields)).status_code == 409
+    p = work_page
+    p.goto(p.url.split("#")[0] + "#C1")
+    p.get_by_text("Replace required source", exact=True).click(timeout=5000)
+    p.get_by_role("button", name="Confirm source replacement").click()
+    expect(p.get_by_text("Evidence current · Monitor current", exact=True)).to_be_visible()
+    after = run.read()
+    assert [h["payload"] for h in after["history"] if h["action"] == "service.link"] == [sample.pin, replacement]
+    assert not after["impact"]["blocked"]
+    assert [s["source"] for s in after["impact"]["sources"]] == ["C4"]
+    assert run.send("decision.accept", impact_digest=before["digest"]).status_code == 409
+    assert run.send("decision.accept", impact_digest=after["impact"]["digest"]).is_success
+    run.target = "C3"
+    assert run.read()["impact"]["blocked"]
+    run.target = "C2"
+    assert run.read()["decisions"] == decision

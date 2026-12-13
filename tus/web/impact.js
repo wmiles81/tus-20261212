@@ -58,6 +58,24 @@ export function servicePanel(panel, row, rows, closed) {
   if (!closed && can("service.link")) {
     const options = rows.filter(r => r.id !== row.id).flatMap(r =>
       (r.impact?.sources || []).filter(s => s.source === r.id));
+    const pins = state.sources.filter(s => s.pinned_revision);
+    const successors = options.filter(s => !rows.find(r => r.id === s.source).impact.blocked);
+    if (pins.length && successors.length) {
+      const pairs = pins.flatMap(old => successors.filter(s => s.source !== old.source).map(next => ({old, next})));
+      if (pairs.length) section.append(group("Replace required source", form("Confirm source replacement", data => {
+        const {old, next} = pairs[data.get("replacement")];
+        command(row, "service.link", {
+          source: next.source, revision: next.revision,
+          replaces: {source: old.source, revision: old.pinned_revision},
+          impact_digest: state.digest, successor_digest: rows.find(r => r.id === next.source).impact.digest,
+        });
+      }, node("p", "Review the successor’s sample before replacing this requirement for " + row.id +
+          ". Other commissions keep their existing sources."),
+      ...successors.map(s => node("p", link(s.source, s.source + " · " + s.provider + " · " + s.collected),
+        " · " + s.marketplace + " · " + s.query + " · Sales estimate · " + s.estimate)),
+      choice("Source change", "replacement", pairs.map(({old, next}, i) =>
+        [i, old.source + " v" + old.pinned_revision + " → " + next.source + " v" + next.revision])))));
+    }
     if (options.length) section.append(group("Require service evidence", form("Link required source", data => {
       const {source, revision} = options[data.get("pin")];
       command(row, "service.link", {source, revision});

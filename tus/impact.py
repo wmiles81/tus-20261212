@@ -41,6 +41,8 @@ def _obligation(db, target):
         if event["action"] != "service.check":
             revision = event["version"]
         if event["action"] == "service.link":
+            if "replaces" in data:
+                del links[data["replaces"]["source"]]
             links[data["source"]] = data["revision"]
         else:
             if event["action"] == "service.record":
@@ -56,6 +58,8 @@ def impact(db: sqlite3.Connection, target: str, now: datetime) -> dict:
         source, pinned = pending.pop()
         if source not in visited:
             sample, links, revision = _obligation(db, source)
+            if source == target:
+                direct = links
             visited[source] = revision
             pending.extend(links.items())
             if sample:
@@ -81,6 +85,10 @@ def impact(db: sqlite3.Connection, target: str, now: datetime) -> dict:
                   blocked=changed or evidence in ("stale", "missing") or monitor == "unknown")
     if samples or changed:
         result["digest"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+        # Direct pins are already covered by the consumer command version.
+        for sample in samples:
+            if sample["source"] in direct:
+                sample["pinned_revision"] = direct[sample["source"]]
     return result
 
 
@@ -98,7 +106,10 @@ def validate_service(db, command, current, now):
         raise HTTPException(409, "An open commission is required.")
     if action == "service.link":
         source = data.get("source")
-        if not (set(data) == {"source", "revision"} and isinstance(source, str)
+        fields = {"source", "revision"}
+        if "replaces" in data:
+            fields |= {"replaces", "impact_digest", "successor_digest"}
+        if not (set(data) == fields and isinstance(source, str)
                 and LIVE_ID.fullmatch(source) and type(data["revision"]) is int):
             raise HTTPException(422, "Select a service revision.")
         sample, _, revision = _obligation(db, source)
@@ -107,6 +118,16 @@ def validate_service(db, command, current, now):
         upstream = impact(db, source, now)
         if source == target or any(s["source"] == target for s in upstream["sources"]):
             raise HTTPException(409, "Circular service link.")
+        if "replaces" in data:
+            old = data["replaces"]
+            if not (isinstance(old, dict) and set(old) == {"source", "revision"}
+                    and isinstance(old["source"], str) and type(old["revision"]) is int):
+                raise HTTPException(422, "Name the exact required source to replace.")
+            _, pins, _ = _obligation(db, target)
+            if (source == old["source"] or pins.get(old["source"]) != old["revision"]
+                    or upstream["blocked"] or upstream["digest"] != data["successor_digest"]
+                    or impact(db, target, now)["digest"] != data["impact_digest"]):
+                raise HTTPException(409, "Review the current pin and verified replacement evidence.")
     else:
         sample, _, _ = _obligation(db, target)
         fields = {"next_check"}
