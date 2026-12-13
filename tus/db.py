@@ -1,0 +1,156 @@
+"""Private local SQLite state and setup coordination."""
+
+import fcntl
+import os
+import sqlite3
+import stat
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+DEFAULT_HOME = Path.home() / "Library" / "Application Support" / "TUS"
+SYNC_DIRECTORIES = {"cloudstorage", "mobile documents", "dropbox", "google drive", "onedrive"}
+
+MIGRATIONS = (
+    (
+        """CREATE TABLE owner (
+            id TEXT PRIMARY KEY CHECK (id = 'local-owner'),
+            recovery_digest TEXT NOT NULL
+        )""",
+        """CREATE TABLE pair_challenge (
+            code_digest TEXT PRIMARY KEY,
+            expires_at REAL NOT NULL
+        )""",
+        """CREATE TABLE device (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES owner(id),
+            session_digest TEXT NOT NULL UNIQUE,
+            expires_at REAL NOT NULL,
+            revoked_at REAL
+        )""",
+        """CREATE TABLE audit (
+            id INTEGER PRIMARY KEY,
+            at TEXT NOT NULL,
+            actor TEXT,
+            device TEXT,
+            action TEXT NOT NULL,
+            target TEXT NOT NULL,
+            revision TEXT,
+            request_id TEXT NOT NULL,
+            grant_name TEXT,
+            outcome TEXT NOT NULL CHECK (outcome IN ('granted', 'denied'))
+        )""",
+    ),
+)
+
+
+def _system_path(path: Path) -> Path:
+    if sys.platform == "darwin":
+        for name in ("tmp", "var"):
+            alias = Path("/") / name
+            canonical = Path("/private") / name
+            if path.is_relative_to(alias) and alias.resolve() == canonical:
+                return canonical / path.relative_to(alias)
+    return path
+
+
+def _allowed_temp(path: Path) -> bool:
+    # macOS mktemp and pytest use either /private/tmp or the user's
+    # Darwin temporary directory under /private/var/folders/<a>/<b>/T.
+    roots = [Path("/private/tmp")] if sys.platform == "darwin" else [Path("/tmp")]
+    parts = path.parts
+    if parts[:4] == ("/", "private", "var", "folders") and len(parts) > 7 and parts[6] == "T":
+        roots.append(Path(*parts[:7]))
+    return any(path != root and path.is_relative_to(root) for root in roots)
+
+
+def _private_home(home: Path) -> Path:
+    requested = _system_path(home.expanduser().absolute())
+    resolved = requested.resolve()
+    if requested != resolved:
+        raise ValueError("TUS home must use its real path without aliases.")
+    if any(part.casefold() in SYNC_DIRECTORIES for part in resolved.parts):
+        raise ValueError("TUS home must be outside synchronized directories.")
+    if resolved != DEFAULT_HOME and not _allowed_temp(resolved):
+        raise ValueError("TUS home must be the private default or an isolated temporary directory.")
+    for parent in (resolved, *resolved.parents):
+        git = parent / ".git"
+        if git.exists() or git.is_symlink():
+            raise ValueError("TUS home must be outside Git working trees.")
+    resolved.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(resolved, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_uid != os.getuid():
+            raise ValueError("TUS home must belong to the local user.")
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    return resolved
+
+
+def _open_private(path: Path) -> int:
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("TUS state files must be private regular files owned by the local user.")
+        os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+@contextmanager
+def home_lock(home: Path):
+    """Exclude a running service or another offline setup for this home."""
+    fd = _open_private(_private_home(home) / ".setup.lock")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def connect(home: Path) -> sqlite3.Connection:
+    path = _private_home(home) / "tus.sqlite3"
+    fd = _open_private(path)
+    os.close(fd)
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    latest = len(MIGRATIONS)
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == latest:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > latest:
+            raise ValueError("TUS home needs a newer service version.")
+        for index in range(version, latest):
+            for statement in MIGRATIONS[index]:
+                db.execute(statement)
+            db.execute(f"PRAGMA user_version = {index + 1}")
+
+
+def record_audit(
+    db: sqlite3.Connection, action: str, target: str, outcome: str, *,
+    actor: str | None = None, device: str | None = None,
+    revision: str | None = None, grant: str | None = None,
+) -> None:
+    """Add audit metadata to the caller's transaction."""
+    db.execute(
+        """INSERT INTO audit
+           (at, actor, device, action, target, revision, request_id, grant_name, outcome)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (datetime.now(timezone.utc).isoformat(), actor, device, action, target, revision,
+         str(uuid4()), grant, outcome),
+    )

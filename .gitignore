@@ -1,3 +1,15 @@
 # Keep the full manuscript and the handoff archive containing it local.
 After-He-Kills-Me-I-Come-Back-And-Choose-My-Daughter_Manuscript_v*.md
 /sessions/*_tus-coltrane-handoff_v*.zip
+
+# Local Python and client build products.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+/build/
+/dist/
+/clients/**/build/
+/clients/**/.build/
+/clients/**/.swiftpm/
+/clients/**/DerivedData/
