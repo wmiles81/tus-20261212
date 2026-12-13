@@ -146,3 +146,42 @@ def test_reconcile_revoked_operator(run, enroll):
     assert run.send("attempt.reconcile", evidence="confirmed stopped").is_success
     row = run.read()["attempts"][0]
     assert row["device"] != row["events"][-1]["device"]
+
+
+@pytest.mark.parametrize("state,loss", [("returned", "revoked_at"), ("received", "expires_at")])
+def test_recover_unreviewed_handoff(run, enroll, state, loss):
+    from tus.access import access_db
+
+    run.start()
+    run.start("finance")
+    assert run.send("attempt.return", task="finance", evidence="original").is_success
+    if state == "received":
+        assert run.send("attempt.receipt", task="finance", evidence="received").is_success
+    assert run.send("attempt.reconcile", task="finance", evidence="premature").status_code == 409
+    with access_db(run.home) as db:
+        db.execute(f"UPDATE device SET {loss}=1 WHERE role='operator'")
+    assert run.send("dispatch.stop").is_success
+    run.operator = enroll(run.owner, "operator", "replacement")
+    _, held = run.read()["attempts"]
+    assert held["state"] == state and held["needs_interruption"] and not held["deployed"]
+    assert run.send("attempt.reconcile", task="finance").status_code == 422
+    assert run.send("attempt.reconcile", task="finance", evidence="handoff retained").is_success
+    assert run.send("attempt.reconcile", evidence="lead stopped").is_success
+    assert run.send("dispatch.resume").is_success
+    run.start()
+    run.start("finance")
+    prior = run.read()["attempts"][1]
+    assert not prior["current"] and prior["state"] == "reconciled"
+    assert prior["events"][:-1] == held["events"]
+    assert prior["events"][-1]["device"] != held["device"]
+
+
+def test_changed_upload_rejected_before_attachment(run):
+    run.start()
+    before = run.read()
+    key = run.upload(before["attempts"][0]["id"], "receipt", b"good").json()["id"]
+    path = run.home / "evidence" / key
+    path.write_bytes(b"evil")
+    assert run.send("attempt.block", evidence=[key]).status_code == 409
+    assert run.read() == before
+    assert run.owner.get("/api/commissions/C1/evidence/" + key).status_code == 404

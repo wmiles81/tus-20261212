@@ -26,7 +26,7 @@ TRANSITIONS = {
     "review": ({"received"}, "reviewed"),
     "decline": ({"dispatched", "working"}, "declined"),
     "block": (ACTIVE, "blocked"),
-    "reconcile": (ACTIVE, "reconciled"),
+    "reconcile": (ACTIVE | {"returned", "received"}, "reconciled"),
 }
 
 
@@ -99,7 +99,7 @@ def download(db, principal, target, key):
 def interrupt(db: sqlite3.Connection, commission: str | None) -> None:
     # Retain current reservations until the operator confirms termination.
     db.execute("""UPDATE attempt SET interrupted=1 WHERE current=1
-                  AND state IN ('dispatch pending','dispatched','working','blocked')
+                  AND state IN ('dispatch pending','dispatched','working','blocked','returned','received')
                   AND (? IS NULL OR commission_id=?)""", (commission, commission))
 
 
@@ -160,7 +160,7 @@ def _attach(db, attempt, request_id, keys, device):
                          (key, attempt, device)).fetchone()
         _require(row)
         db.execute("UPDATE evidence SET request_id=? WHERE id=?", (request_id, key))
-        items.append(row)
+        items.append(dict(row))
     _require(len({r["name"] for r in items}) == len(items))
     _require(not verify_manifest(db_home(db), items), 409, "Changed or missing receipt.")
     return {r["name"] for r in items}
@@ -260,6 +260,8 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
     allowed, state = TRANSITIONS[event]
     held = frozen or row["interrupted"] or not row["current"]
     late = event == "return" and (held or row["state"] in {"returned", "received", "reviewed", "blocked"})
+    if event == "reconcile" and row["state"] in {"returned", "received"}:
+        _require(row["interrupted"], 409, "Stop dispatch before retiring an unreviewed handoff.")
     if not late:
         _require(row["current"] and row["state"] in allowed and (not held or event == "reconcile"),
                  409, "Attempt cannot advance. Check interruption and previous receipts.")
@@ -307,7 +309,8 @@ def attempts_for(db, target):
     for row in db.execute("SELECT * FROM attempt WHERE commission_id=? ORDER BY rowid", (target,)):
         events = list(_events(db, row["id"]))
         active = row["current"] and row["state"] in ACTIVE
-        status = "stop requested" if active and row["interrupted"] else row["state"]
+        needs_interruption = bool(row["current"] and row["interrupted"])
+        status = "stop requested" if needs_interruption else row["state"]
         if active and _time(row["next_check"]) < now:
             status = "unknown"
         expiry = next((e["payload"]["handoff"].get("expires_at") for e in events
@@ -315,7 +318,7 @@ def attempts_for(db, target):
         result.append(dict(row, current=bool(row["current"]), interrupted=bool(row["interrupted"]),
                            status=status, source="Operator-reported", resident=row["task"],
                            late=any(e["late"] for e in events), events=events,
-                           deployed=bool(active and row["path"]), needs_interruption=bool(active and row["interrupted"]),
+                           deployed=bool(active and row["path"]), needs_interruption=needs_interruption,
                            freshness="stale" if expiry and _time(expiry) < now else None))
     return result
 
