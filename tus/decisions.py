@@ -12,6 +12,38 @@ from .directory import SPECIALISTS
 from .evidence import verify_manifest
 
 
+def _forecast_blockers(work):
+    """Trace declared forecasts through the specialist reviews pinned by this lead."""
+    now = datetime.now(timezone.utc)
+    checked, blockers = set(), []
+
+    def visit(task, path):
+        if task in path:
+            blockers.append(f"{task} has circular forecast dependencies.")
+            return
+        if task in checked:
+            return
+        checked.add(task)
+        handoff = work[task].get("handoff", {})
+        expiry = handoff.get("expires_at")
+        if expiry and _time(expiry) <= now:
+            blockers.append(f"{task} evidence has expired. Withdraw the forecast or refresh the evidence.")
+        sources = handoff.get("dependencies")
+        if not (isinstance(sources, list)
+                and all(isinstance(key, str) and key in SPECIALISTS and key in work for key in sources)
+                and len(set(sources)) == len(sources)
+                and (sources or not handoff.get("forecast"))):
+            blockers.append(f"{task} must identify valid specialist sources for the forecast.")
+            return
+        for source in sources:
+            visit(source, path | {task})
+
+    for task, item in work.items():
+        if item.get("handoff", {}).get("forecast") is True:
+            visit(task, set())
+    return blockers
+
+
 def assess(db, target, brief):
     candidate = current_candidate(db, target)
     if not candidate or "variant" not in candidate:
@@ -21,7 +53,7 @@ def assess(db, target, brief):
     if candidate["contributions"].keys() != SPECIALISTS.keys():
         blockers.append("Four reviewed contributions required.")
     work = {"chief": candidate, **candidate["contributions"]}
-    forecast = any(item.get("handoff", {}).get("forecast") is True for item in work.values())
+    blockers.extend(_forecast_blockers(work))
     home = db_home(db)
     for task, item in work.items():
         handoff = item.get("handoff")
@@ -34,9 +66,6 @@ def assess(db, target, brief):
                 blockers.append(f"{task} has not passed {name}.")
         if type(handoff.get("forecast", False)) is not bool:
             blockers.append(f"{task} must declare a forecast as true or false.")
-        expiry = handoff.get("expires_at")
-        if forecast and expiry and _time(expiry) <= datetime.now(timezone.utc):
-            blockers.append(f"{task} evidence has expired. Withdraw the forecast or refresh the evidence.")
         for kind in ("gaps", "dissent"):
             notes = handoff.get(kind, [])
             if not isinstance(notes, list) or not all(isinstance(n, str) and n.strip() for n in notes):

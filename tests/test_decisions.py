@@ -75,7 +75,7 @@ def test_checks(run, task, checks):
 @pytest.mark.parametrize("forecast,code", [(True, 409), (False, 200)])
 def test_stale_market_evidence(run, forecast, code):
     run.seed(discovery={"expires_at": "2020-01-01T00:00:00Z", "gaps": [] if forecast else ["Unavailable"]},
-             chief={"forecast": forecast})
+             chief={"forecast": forecast, "dependencies": ["discovery"] if forecast else []})
     assert run.send("decision.accept").status_code == code
 
 
@@ -124,3 +124,28 @@ def test_unreviewed_lead_cannot_be_accepted(run, brief):
                     purpose=brief["payload"]["purpose"], acknowledged=[]).status_code == 409
     assert run.send("decision.cancel").is_success
     assert run.read()["attempts"][0]["needs_interruption"]
+
+
+def test_unrelated_expiry_does_not_block_forecast(run):
+    run.seed(chief={"forecast": True, "dependencies": ["discovery"]},
+             discovery={"expires_at": "2099-01-01T00:00:00Z", "gaps": []},
+             marketing={"expires_at": "2020-01-01T00:00:00Z"})
+    assert run.read()["candidate"]["blockers"] == []
+    assert run.send("decision.accept").status_code == 200
+
+
+@pytest.mark.parametrize("dependencies", [[], ["unknown"], ["chief"], ["discovery", {}], ["finance", "finance"]])
+def test_forecast_requires_current_sources(run, dependencies):
+    run.seed(chief={"forecast": True, "dependencies": dependencies})
+    assert run.send("decision.accept").status_code == 409
+
+
+def test_indirect_expired_source(run):
+    run.seed(chief={"forecast": True, "dependencies": ["finance"]},
+             finance={"dependencies": ["discovery"]}, discovery={"expires_at": "2020-01-01T00:00:00Z"})
+    assert run.send("decision.accept").status_code == 409
+
+
+def test_cyclic_forecast_support(run):
+    run.seed(finance={"forecast": True, "dependencies": ["discovery"]}, discovery={"dependencies": ["finance"]})
+    assert run.send("decision.accept").status_code == 409
