@@ -232,6 +232,9 @@ def test_browser_opportunities_and_reports(work_page, run, browser, passphrase):
         op.get_by_label("Pairing code").press("Enter")
         op.get_by_role("link", name="C1 · Series research").click()
         op.get_by_text("Propose an opportunity", exact=True).click()
+        evidence = op.get_by_role("combobox", name="Resident evidence").locator("option")
+        assert len(evidence.all_text_contents()) == 1
+        assert "attempt.ack" in evidence.first.inner_text()
         op.get_by_label("Origin", exact=True).fill("Review")
         op.get_by_label("Smallest useful test").fill("Compare two titles")
         op.get_by_label("Estimated cents").fill("200")
@@ -322,3 +325,27 @@ def test_agents_equal_interrupt_count(work_page, run, browser, passphrase, brief
         assert run.send("decision.cancel").is_success
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(page.get_by_text("Do not launch", exact=False)).to_contain_text("1 outstanding")
+
+
+def test_pitch_requires_resident_credit(run):
+    run.start()
+    attempt = run.read()["attempts"][0]
+    events = {e["action"]: e for e in attempt["events"]}
+    for action, status in (("attempt.dispatch", 409), ("attempt.ack", 200)):
+        cmd = run.command("pitch.submit", resident=attempt["resident"], origin="Review", test="Compare titles",
+                          evidence=events[action]["manifest"][0]["id"], counterargument="Weak market", estimate=200)
+        assert send(run.operator, cmd).status_code == status
+    assert len(run.owner.get("/api/management").json()["pitches"]) == 1
+
+
+def test_direct_advisory_credit(desk, run, enroll, work_page):
+    assert desk.staff("roz-fine", "Major Studio").is_success
+    assert desk.assign("adaptation", "Major Studio", "roz-fine").is_success
+    run.target = "C2"
+    run.operator = enroll(run.owner, "operator", "studio", ["C2"])
+    run.start()
+    run.finish(handoff={"variant": "main", "checks": {"sources": True}, "usage": "none",
+                        "gaps": ["Missing source"], "dependencies": []})
+    work_page.goto(work_page.url.split("#")[0] + "#C2")
+    expect(work_page.get_by_text("Roz Fine · gaps", exact=True)).to_be_visible(timeout=2500)
+    expect(work_page.get_by_text("Chief of Staff · gaps", exact=True)).to_have_count(0)

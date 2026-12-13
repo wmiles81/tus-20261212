@@ -128,7 +128,7 @@ export function proposals(panel, row) {
       "Append an independent finding with your reporting identity.", false),
     field("Finding", "finding", "", "area"), field("Evidence reference", "evidence"))));
   if (!session.allowed_actions.includes("pitch.submit")) return;
-  const links = row.attempts.flatMap(a => a.events.filter(e => !e.late).flatMap(e =>
+  const links = row.attempts.flatMap(a => a.events.filter(e => !e.late && e.acting === a.resident).flatMap(e =>
     e.manifest.map(f => option(names[a.resident] + " · " + e.action + " · " + f.name, a.resident + ":" + f.id))));
   if (links.length) panel.append(group("Propose an opportunity", form("Submit proposal", data => {
     const [resident, evidence] = data.get("source").split(":");

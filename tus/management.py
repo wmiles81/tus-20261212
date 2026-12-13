@@ -117,7 +117,7 @@ def assignments(db, payload):
 def _verify_pitch(db, source, data):
     row = db.execute("""SELECT e.* FROM evidence e JOIN attempt a ON a.id=e.attempt
                         JOIN task t ON t.commission_id=a.commission_id AND t.id=a.task
-                        JOIN attempt_event v ON v.request_id=e.request_id
+                        JOIN attempt_event v ON v.request_id=e.request_id AND v.attempt=a.id AND v.acting=t.resident
                         WHERE e.id=? AND a.commission_id=? AND t.resident=? AND v.late=0""",
                      (data["evidence"], source, data["resident"])).fetchone()
     _require(row and not verify_manifest(db_home(db), [dict(row)]), 409, "Resident evidence unavailable.")

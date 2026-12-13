@@ -86,9 +86,12 @@ function confirm(row, action, payload, label, effect) {
 
 function submission(id, candidate, attempts) {
   const panel = node("div", node("h2", title(candidate)), node("p", candidate.purpose));
+  const residents = new Map();
   for (const [task, item] of Object.entries({chief: candidate, ...candidate.contributions})) {
     const h = item.handoff || {};
-    const returned = attempts.find(a => a.id === item.attempt)?.events.find(e => !e.late && e.action === "attempt.return");
+    const attempt = attempts.find(a => a.id === item.attempt);
+    residents.set(task, names[attempt?.resident] || "Unknown resident");
+    const returned = attempt?.events.find(e => !e.late && e.action === "attempt.return");
     const outputs = new Set(returned?.manifest.map(file => file.id));
     const content = node("div", node("h3", "Returned files"),
       files(id, item.manifest.filter(file => outputs.has(file.id))),
@@ -104,7 +107,7 @@ function submission(id, candidate, attempts) {
     else panel.append(group(names[task] + " · Revision " + item.revision + " · " + item.variant, content));
   }
   for (const blocker of candidate.blockers) panel.append(styled("p", "warning", blocker));
-  for (const note of candidate.advisories) panel.append(node("p", node("strong", names[note.task] + " · " + note.kind), " · " + note.text));
+  for (const note of candidate.advisories) panel.append(node("p", node("strong", residents.get(note.task) + " · " + note.kind), " · " + note.text));
   return panel;
 }
 
