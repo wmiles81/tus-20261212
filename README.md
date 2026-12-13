@@ -41,6 +41,8 @@ tus-20261212/
 
 [Studio benchmarks](Last-Light/Last-Light_Studio-Benchmarks_v1.md)
 
+[Founding crew and assignment model](Last-Light/Last-Light_Founding-Crew_v1.md) · [First commission — Claire and Lucy](Last-Light/Claire-and-Lucy/Last-Light_Claire-and-Lucy_Commission_v1.md)
+
 ### Des & Beth
 
 [Production study](Last-Light/Des-and-Beth/Last-Light_Des-and-Beth_Production-Study_v1.md) · [Shot log](Last-Light/Des-and-Beth/Last-Light_Des-and-Beth_Shot-Log_v1.csv) · [FilmCraft project](Last-Light/Des-and-Beth/Last-Light_Des-and-Beth_v1.fcproj) · [Reference video](Last-Light/Des-and-Beth/FilmCraft-Reference_v1/Des-and-Beth_Study_v1.mp4)

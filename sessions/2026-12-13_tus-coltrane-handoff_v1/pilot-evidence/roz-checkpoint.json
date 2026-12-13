@@ -1,0 +1,122 @@
+{
+	"root":
+		{
+			"classId": 1,
+			"KnowledgeBase":
+				{
+					"Perspective": "Roz",
+					"Knowledge":
+						{
+							"SELF":
+								{
+									"Colleague(Roz)": "Perry, 1"
+								}
+						}
+				},
+			"BodyName": null,
+			"VoiceName": null,
+			"EmotionalState":
+				{
+					"Mood": 2.4464884,
+					"initialTick": 1,
+					"EmotionalPool": [
+						{
+							"Intensity": 1.9096832,
+							"Decay": 1,
+							"Threshold": 0,
+							"CauseId": 0,
+							"EventName": "Event(Action-End, Owner, DeliversBrief, Perry)",
+							"EmotionType": "Joy",
+							"Valence": "Positive",
+							"AppraisalVariables": ["Desirability"],
+							"InfluenceMood": true
+						}, 
+						{
+							"Intensity": 6.1779327,
+							"Decay": 1,
+							"Threshold": 0,
+							"CauseId": 1,
+							"EventName": "Event(Action-End, Roz, IdentifiesRecognition, Perry)",
+							"EmotionType": "Joy",
+							"Valence": "Positive",
+							"AppraisalVariables": ["Desirability"],
+							"InfluenceMood": true
+						}],
+					"AppraisalConfiguration":
+						{
+							"HalfLifeDecayConstant": 0.5,
+							"EmotionInfluenceOnMoodFactor": 0.3,
+							"MoodInfluenceOnEmotionFactor": 0.3,
+							"MinimumMoodValueForInfluencingEmotions": 0.5,
+							"EmotionalHalfLifeDecayTime": 15,
+							"MoodHalfLifeDecayTime": 60
+						}
+				},
+			"AutobiographicMemory":
+				{
+					"Tick": 1,
+					"records": [
+						{
+							"classId": 0,
+							"Id": 0,
+							"Type": "Action-End",
+							"Subject": "Owner",
+							"Timestamp": 0,
+							"LinkedEmotions": ["Joy"],
+							"Action": "DeliversBrief",
+							"Target": "Perry"
+						}, 
+						{
+							"classId": 0,
+							"Id": 1,
+							"Type": "Action-End",
+							"Subject": "Roz",
+							"Timestamp": 1,
+							"LinkedEmotions": ["Joy"],
+							"Action": "IdentifiesRecognition",
+							"Target": "Perry"
+						}]
+				},
+			"OtherAgents":
+				{
+					"dictionary": [
+						{
+							"key": "Owner",
+							"value":
+								{
+									"Name": "Owner",
+									"EmotionalState":
+										{
+											"Mood": 0,
+											"initialTick": 0,
+											"EmotionalPool": [],
+											"AppraisalConfiguration":
+												{
+													"HalfLifeDecayConstant": 0.5,
+													"EmotionInfluenceOnMoodFactor": 0.3,
+													"MoodInfluenceOnEmotionFactor": 0.3,
+													"MinimumMoodValueForInfluencingEmotions": 0.5,
+													"EmotionalHalfLifeDecayTime": 15,
+													"MoodHalfLifeDecayTime": 60
+												}
+										}
+								}
+						}]
+				},
+			"Goals": [
+				{
+					"Name": "PreserveLucysMeaning",
+					"Significance": 5,
+					"Likelihood": 0.5
+				}]
+		},
+	"types": [
+		{
+			"TypeId": 0,
+			"ClassName": "AutobiographicMemory.AM+ActionEvent, AutobiographicMemory, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+		}, 
+		{
+			"TypeId": 1,
+			"ClassName": "RolePlayCharacter.RolePlayCharacterAsset, RolePlayCharacter, Version=1.5.0.0, Culture=neutral, PublicKeyToken=null"
+		}]
+}

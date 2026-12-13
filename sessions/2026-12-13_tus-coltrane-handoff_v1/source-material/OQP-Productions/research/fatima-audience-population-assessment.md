@@ -1,0 +1,71 @@
+# FAtiMA and OQP's simulated audience
+
+Assessment date: October 12, 2026. Owner: production systems; recipients: producer and audience department.
+
+**Recommendation:** use FAtiMA's explicit beliefs, goals, appraisal, memory and changing emotional state as the design model for OQP's audience profiles. Build the initial panel as reusable agent instructions and versioned data. A running FAtiMA integration is a separate implementation task. Neither approach establishes actual audience response without evidence from people.
+
+## Evidence boundary
+
+Inspected local checkout: `/Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit`, commit `56b7cbd992f953cfe21a7b12cb1a0e6cdf6ccf9f` (commit date May 31, 2024; message `Update ReadMe.md`). Git reported only an untracked `.DS_Store`. This identifies the inspected revision, not the latest upstream release. No checkout changes, builds, installations, server launches, media generation or screenings were performed.
+
+The [README](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/ReadMe.md:8>) describes social/emotional virtual characters. Its module list describes appraisal, decisions, social importance, role-play characters and scenario authoring (lines 21–33). The findings below come from source inspection, not a successful local runtime test. Text searches of `Assets`, `Components`, `Tutorials` and `Tests` found no dedicated population/demographic generator or Big Five personality module. This is a scoped negative finding, not proof that no related research or extension exists elsewhere.
+
+## What the toolkit actually provides
+
+| Implemented source structure | Evidence | OQP use and boundary |
+|---|---|---|
+| Separate character state | [RolePlayerCharacterAsset.cs:31](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayerCharacterAsset.cs:31>) creates a knowledge base, autobiographic memory, emotional state and goal dictionary per character (31–40). | Each simulated viewer can start with a different state. A profile file still needs to be instantiated; it is not itself a running agent. |
+| Beliefs and other perspectives | [BeliefDTO.cs:14](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/BeliefDTO.cs:14>) has name, value, certainty and perspective; its example explicitly represents what one character believes another believes (14–35). | Keep prior knowledge, uncertain interpretations and perceived character intentions separate. Perspective storage is not an automatic theory-of-mind inference engine. |
+| Goals | [GoalDTO.cs:8](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/DTOs/GoalDTO.cs:8>) contains name, significance and likelihood (8–10); the character supports adding/updating them. | Define what the viewer wants from the viewing experience and what outcomes they hope or fear for characters. These are authored assumptions. |
+| Appraisal rules | [AppraisalRuleDTO.cs:19](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/DTOs/AppraisalRuleDTO.cs:19>) combines an event template, conditions and appraisal variables (19–32). [AppraisalRule.cs:12](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/AppraisalRules/AppraisalRule.cs:12>) names desirability, desirability for another, liking and praiseworthiness (12–14). | The same scene can frustrate one viewer's goal and satisfy another's. Someone must author the event interpretation and rules; the toolkit does not infer them by watching a film. |
+| Emotional dispositions and state | [EmotionDispositionDTO.cs:14](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/DTOs/EmotionDispositionDTO.cs:14>) defines emotion type, decay and activation threshold (14–25); [ConcreteEmotionalState.cs:108](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/ConcreteEmotionalState.cs:108>) applies thresholds, maintains emotions and updates mood (108–144). | Supports different emotional activation/persistence settings. These parameters do not establish a measured personality or a viewer's actual feelings. |
+| Memory and time | [RolePlayerCharacterAsset.cs:329](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayerCharacterAsset.cs:329>) perceives events in sequence (329–366); [EmotionalAppraisalAsset.cs:94](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/EmotionalAppraisalAsset.cs:94>) records events, updates property beliefs and appraises them (94–132). The character's `Update` advances a tick and decays emotion (405–409). | Preserve first impressions, evolving expectations and later reinterpretations. Define the relationship between a tick and a scene/time interval; no film-time mapping is supplied. |
+| Identities and social relationships | [Identity.cs:8](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/Identity.cs:8>) contains name, category and salience (8–21). [SocialImportanceAsset.cs:82](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/SocialImportance/SocialImportanceAsset.cs:82>) calculates importance by target and perspective (82–103), using authored attribution rules. | Can distinguish a viewer's attachment, salient role and relationship judgments. A category such as homemaker is context, not a rule that everyone in that category likes the same story. |
+| Decisions and multi-character scenarios | The [decision tutorial](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Tutorials/EmotionalDecisionMakingTutorial/Program.cs:23>) binds a knowledge base, authors an action rule/condition and calls `Decide` (23–40). [IntegratedAuthoringToolAsset.cs:34](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/IntegratedAuthoringTool/IntegratedAuthoringToolAsset.cs:34>) stores characters, and `AddNewCharacter` creates one (99–106). | Possible authored outputs include continue, disengage, ask, recommend or discuss. These are simulated decisions; they are not measured retention, purchase or sharing rates. A character collection is not a representative population sampler. |
+
+## How to design the population
+
+Keep a stable panel member ID and profile revision, then specify independently:
+
+- Life/viewing context: homemaker, employed parent, retiree, student, shift worker, etc.; device, available time and solo/social viewing conditions.
+- Relationship to the subject: unfamiliar, interested beginner, experienced participant, fan, skeptic or fatigued viewer.
+- Viewing goals and stakes: relaxation, learning, identification, challenge, practical usefulness, emotional payoff or entertainment.
+- Tastes and expectations: genre familiarity, ambiguity tolerance, pace preference, tolerance for exposition and expected credibility cues.
+- Prior beliefs and confidence, value priorities, attachments to story characters, and assumptions about their intentions.
+- Initial mood and authored appraisal dispositions; record these as modeling choices.
+- Public role where applicable: an influencer's community and sharing incentives, or a journalist's beat, evidence expectations and editorial constraints.
+
+Vary these dimensions within every category. Include a homemaker who loves formal experimentation and another who prefers familiar genre structure; a subject expert who enjoys the piece and another who distrusts its treatment. Avoid assigning preferences from gender, household role or occupation alone. Ordinary viewers should include people with little interest in production technique. Influencers and media are useful reception/distribution perspectives alongside civilian viewers, not substitutes for them.
+
+## Proposed minimal adapter contract
+
+This is an OQP design proposal, not a FAtiMA file format or implemented bridge.
+
+| Record | Minimum fields |
+|---|---|
+| Profile | `profile_id`, `revision`, `synthetic: true`, `context`, `knowledge`, `viewing_goals`, `preferences`, `beliefs[{name,value,certainty,perspective}]`, `goals[{name,significance,likelihood}]`, `identity_context`, `appraisal_rules_revision`, `initial_state`, `assumption_provenance` |
+| Screening/run | `run_id`, exact `stimulus_id`/revision/hash, `exposure_modality`, profile revisions, method/model versions, initial snapshot IDs, first-time/returning status, presentation order, timing policy, randomization policy, interaction condition |
+| Stimulus event | `event_id`, sequence position, timecode or script location, observable content, source/evidence pointer, separate interpretation assumptions, unresolved ambiguity |
+| Reaction | run/profile/event IDs; what was understood; belief/expectation changes; authored appraisal and emotion state where used; attention/interest signal; question or interpretation; evidence pointer; uncertainty; intended simulated action |
+| Aggregate | method and panel composition, repeated patterns, disagreements and counterexamples, stimulus-linked revision hypotheses, blind spots, next human-testing questions |
+
+FAtiMA accepts symbolic action-start/end and property-change events through [EventHelper.cs:9](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/EventHelper.cs:9>) (9–45). An adapter must map the stimulus into those events without presenting an annotator's interpretation as an observed fact. An LLM may supply interpretation or natural-language reaction, but that would be a hybrid OQP system, not an existing FAtiMA capability.
+
+Screen independently first. Reveal content in order and capture reactions before giving the ending or other panelists' comments. A panel that has read a full synopsis cannot be labeled a first-time screening. A text-only exposure assesses script interpretation; it does not establish performance, pacing, music or image response to a finished cut. Run optional group discussion afterward as a separate condition. Aggregate disagreements and explanatory hypotheses rather than declaring a winning taste or a percentage of the public likely to approve.
+
+## Integration details that matter
+
+1. **Full reset:** `ResetEmotionalState` only clears emotional state ([RolePlayerCharacterAsset.cs:374](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayerCharacterAsset.cs:374>), 374–377). It does not reset beliefs, remembered events or goal likelihoods. Start each independent cut comparison from the same initial profile/state snapshot; preserve previous runs separately.
+2. **Serialization is not automatically a complete replay contract:** character serialization records knowledge, emotions, memory, known agents and goals, but deserialization recreates an empty active-identity dictionary ([same file:1187](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayerCharacterAsset.cs:1187>), 1187–1217). Appraisal serialization stores description/rules and resets disposition dictionaries/defaults on load ([EmotionalAppraisalAsset.cs:186](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/EmotionalAppraisalAsset.cs:186>), 186–220). Explicitly reapply and round-trip-test configured identities/dispositions and load associated assets.
+3. **Goal update semantics:** the goal-success appraisal value is added to existing likelihood and bounded to 0–1, rather than assigned as an absolute probability ([OCCAffectDerivationComponent.cs:201](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/EmotionalAppraisal/OCCModel/OCCAffectDerivationComponent.cs:201>), 201–224). A future adapter must distinguish initial likelihood from event-driven change.
+4. **Reproducibility needs work:** highest-utility ties are shuffled ([RolePlayerCharacterAsset.cs:182](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayerCharacterAsset.cs:182>)); the random dynamic property creates a GUID-seeded generator (862–867). Do not promise deterministic replay merely because a profile has a seed field. Log outputs and establish runtime seed/tie behavior during an implementation test.
+5. **Platform status:** the role-play library targets [.NET Standard 2.0](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Assets/RolePlayCharacter/RolePlayCharacter.csproj:4>); the HTTP executable targets [.NET Core 3.0](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/Applications/FAtiMAHTTPServer/FAtiMAHTTPServer.csproj:5>). The GUI project targets [.NET Framework 4.7.2](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/AuthoringTools/IntegratedAuthoringToolWF/IntegratedAuthoringToolWF.csproj:12>) and references Windows Forms (442). `command -v dotnet` and `command -v mono` returned no paths in this session. This is not a demonstrated native macOS application workflow.
+6. **Input/failure boundary:** symbolic helpers and appraisal paths can throw on malformed or unresolved input. A later adapter needs validation, bounded runs and recoverable per-viewer errors; this assessment does not certify the toolkit against FilmCraft's no-crash rules.
+
+The repository [license file](</Volumes/OQP Mirror/Software/General/FAtiMA-Toolkit/License.txt:1>) states Apache License 2.0 and identifies GAIPS/INESC-ID copyright (189–191). That observation is not a review of every bundled dependency or media asset. No source or media was copied into OQP.
+
+## Recommended next assignment
+
+Use the audience department's profile catalog and screening method first. For one short scene, test several intentionally different profiles against the same ordered exposure, then revise a story beat and repeat from initial state. The deliverable should explain divergent interpretations and proposed edits with source locations. It should not claim a real audience watched, liked or rejected anything.
+
+If a running FAtiMA bridge becomes useful, assign a separate disposable integration test: instantiate two different viewers, deliver three events, inspect changing beliefs/goals/emotions, prove state isolation, reload/reapply a full initial snapshot, and verify failure handling and replay limits. Story Graph can link profiles/runs/reactions to exact scene/cut revisions; it should store simulated feedback separately from story canon and observed human research.

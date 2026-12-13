@@ -1,0 +1,132 @@
+{
+  "Mode": "Simulated FAtiMA rule trial",
+  "Commission": "Last Light commission 01 / Claire and Lucy",
+  "InitialPerry": {
+    "Resident": "Perry",
+    "Colleague": "Roz",
+    "Goal": {
+      "Name": "DeliverBoundedCommission",
+      "Significance": 5,
+      "Likelihood": 0.5
+    },
+    "Mood": 0,
+    "Emotion": null,
+    "Intensity": null,
+    "Action": "CheckScope",
+    "Memory": []
+  },
+  "Moments": [
+    {
+      "Event": "Event(Action-End, Owner, DeliversBrief, Perry)",
+      "Perry": {
+        "Resident": "Perry",
+        "Colleague": "Roz",
+        "Goal": {
+          "Name": "DeliverBoundedCommission",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 0.90000004,
+        "Emotion": "Joy",
+        "Intensity": 3,
+        "Action": "CheckScope",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)"
+        ]
+      },
+      "Roz": {
+        "Resident": "Roz",
+        "Colleague": "Perry",
+        "Goal": {
+          "Name": "PreserveLucysMeaning",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 0.6,
+        "Emotion": "Joy",
+        "Intensity": 2,
+        "Action": "VerifyManuscriptBoundary",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)"
+        ]
+      }
+    },
+    {
+      "Event": "Event(Action-End, Roz, IdentifiesRecognition, Perry)",
+      "Perry": {
+        "Resident": "Perry",
+        "Colleague": "Roz",
+        "Goal": {
+          "Name": "DeliverBoundedCommission",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 1.5697324,
+        "Emotion": "Joy",
+        "Intensity": 2.8645248,
+        "Action": "HandTimingBriefToKit",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)",
+          "Event(Action-End, Roz, IdentifiesRecognition, Perry)"
+        ]
+      },
+      "Roz": {
+        "Resident": "Roz",
+        "Colleague": "Perry",
+        "Goal": {
+          "Name": "PreserveLucysMeaning",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 2.4464884,
+        "Emotion": "Joy",
+        "Intensity": 6.1779327,
+        "Action": "PreserveQuietReaction",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)",
+          "Event(Action-End, Roz, IdentifiesRecognition, Perry)"
+        ]
+      }
+    },
+    {
+      "Event": "Event(Action-End, Perry, ReviewsExtract, Roz)",
+      "Perry": {
+        "Resident": "Perry",
+        "Colleague": "Roz",
+        "Goal": {
+          "Name": "DeliverBoundedCommission",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 3.2110085,
+        "Emotion": "Joy",
+        "Intensity": 5.4709196,
+        "Action": "HandTimingBriefToKit",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)",
+          "Event(Action-End, Roz, IdentifiesRecognition, Perry)",
+          "Event(Action-End, Perry, ReviewsExtract, Roz)"
+        ]
+      },
+      "Roz": {
+        "Resident": "Roz",
+        "Colleague": "Perry",
+        "Goal": {
+          "Name": "PreserveLucysMeaning",
+          "Significance": 5,
+          "Likelihood": 0.5
+        },
+        "Mood": 2.4464884,
+        "Emotion": "Joy",
+        "Intensity": 6.1779327,
+        "Action": "PreserveQuietReaction",
+        "Memory": [
+          "Event(Action-End, Owner, DeliversBrief, Perry)",
+          "Event(Action-End, Roz, IdentifiesRecognition, Perry)"
+        ]
+      }
+    }
+  ],
+  "Persistence": "Perry and Roz were independently serialized and reloaded after the second event. Rules and identities were explicitly reapplied.",
+  "Boundary": "The three events and the available responses were authored test inputs. The run did not deliver a live commission or record an owner approval."
+}

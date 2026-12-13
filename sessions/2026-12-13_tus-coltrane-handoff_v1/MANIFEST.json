@@ -1,0 +1,18 @@
+{
+  "thread": "01a27002-922a-7b53-bcf1-307c87e78922",
+  "title": "tus-20261212-2",
+  "source": "/Users/wmiles49/.codex/sessions/2026/12/13/rollout-2026-12-13T08-25-46-01a27002-922a-7b53-bcf1-307c87e78922.jsonl",
+  "cwd": "/Volumes/OQP-Mirror/Software/TUS/tus-20261212",
+  "snapshot_bytes": 4788653,
+  "snapshot_sha256": "a3065a881fb98e8c3761cf8e9db4de59c623434185b721d76a7a8183c23d3cb2",
+  "user_facing_messages": {
+    "User": 19,
+    "Update": 24,
+    "Reply": 12
+  },
+  "first": "2026-12-13T15:25:48.277Z",
+  "last": "2026-12-13T18:09:47.886Z",
+  "tool_calls": 141,
+  "git_baseline": "79da03e",
+  "scope": "Current thread plus explicitly selected local work and reference files. Operational paths, permissions and credentials are not transferred."
+}
