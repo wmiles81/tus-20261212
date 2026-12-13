@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import re
 from pathlib import Path
 
 from .cl01 import CAMERA, LINKED_MEDIA, PROJECT, REPORTS, evidence_metadata, open_original, read_cl01
@@ -21,22 +20,19 @@ WORKER_IDS = {"/root/perry_nance"} | {
     for name, _ in REPORTS.values()
     if name != "Perry Nance"
 }
-PATH_START = re.compile(r"(?<![\w./])(?:file://|~/|/|[A-Za-z]:[\\/]|\\\\)(?=\S)")
-PARENT_LINK = re.compile(r"\]\((?:\.\./)+[^)\n]*\)")
 
 
 def _safe_report(contents: bytes) -> bytes:
     lines = []
     for line in contents.decode("utf-8", errors="replace").splitlines(keepends=True):
-        text = PARENT_LINK.sub("]([local path withheld])", line)
-        scan = text
+        scan = line
         for worker_id in WORKER_IDS:
             scan = scan.replace(f"`{worker_id}`", "[worker ID]")
-        if PATH_START.search(scan) or "../" in scan:
+        if "/" in scan or "\\" in scan:
             # A bare path can contain spaces. Withhold the whole line rather
             # than exposing the suffix after a guessed end of the path.
-            text = "[line withheld because it contains a local path]\n"
-        lines.append(text)
+            line = "[line withheld because it may contain a local path]\n"
+        lines.append(line)
     return "".join(lines).encode()
 
 

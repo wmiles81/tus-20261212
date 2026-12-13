@@ -35,7 +35,10 @@ def source(tmp_path):
         "Opened /Volumes/Private Drive/folder/project.fcproj.\n"
         "Copied from /root/private-store/project.fcproj.\n"
         "Relinked /root/perry_nance/inez_bell/cache/voice.wav.\n"
+        'Opened "/ Private Folder/clip.mp4".\n'
+        "See [draft](../Private (Draft) Export.md).\n"
         "Inez Bell `/root/perry_nance/inez_bell`\n"
+        "The cut's timing is verified.\n"
     )
     (source / "README.md").write_text("Codex operated LTX.\n")
     for take in range(1, 4):

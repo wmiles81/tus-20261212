@@ -68,7 +68,10 @@ def test_report_and_operator_proofs_are_rechecked(owner, source):
     assert "Drive/folder/project.fcproj" not in report.text
     assert "/root/private-store" not in report.text
     assert "cache/voice.wav" not in report.text
+    assert "Private Folder" not in report.text
+    assert "Export.md" not in report.text
     assert "/root/perry_nance/inez_bell" in report.text
+    assert "The cut's timing is verified." in report.text
     (source / "Inez-Edit_v1.md").write_text("New unverified report.")
     (source / "README.md").unlink()
     assert owner.get(url).status_code == 409
