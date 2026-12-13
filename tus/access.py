@@ -153,17 +153,22 @@ def enroll(home: Path, principal: Principal, body: dict) -> str:
         and isinstance(phrase, str) and len(phrase) <= 512
         and not re.search(r"[\ud800-\udfff]", label + phrase)
     )
-    with access_db(home) as db:
-        db.execute("BEGIN IMMEDIATE")
-        check(db, principal, "enroll", "device")
-        confirmed = valid and confirm_passphrase(db, principal, phrase)
-        if confirmed:
-            code = _token()
-            db.execute("""INSERT INTO pair_challenge(code_digest,expires_at,issuer,role,label,scope)
-                          VALUES (?,?,?,?,?,?)""",
-                       (_digest(code), _now()+PAIR_SECONDS, principal.device, role, label, json.dumps(scope)))
-        record_audit(db, "enroll", "device", "granted" if confirmed else "denied",
-                     actor=principal.actor, device=principal.device, grant="owner-proof" if confirmed else None)
+    try:
+        with access_db(home) as db:
+            db.execute("BEGIN IMMEDIATE")
+            check(db, principal, "enroll", "device")
+            confirmed = valid and confirm_passphrase(db, principal, phrase)
+            if confirmed:
+                code = _token()
+                db.execute("""INSERT INTO pair_challenge(code_digest,expires_at,issuer,role,label,scope)
+                              VALUES (?,?,?,?,?,?)""",
+                           (_digest(code), _now()+PAIR_SECONDS, principal.device, role, label, json.dumps(scope)))
+            record_audit(db, "enroll", "device", "granted" if confirmed else "denied",
+                         actor=principal.actor, device=principal.device, grant="owner-proof" if confirmed else None)
+    except HTTPException:
+        with access_db(home) as db:
+            record_audit(db, "enroll", "device", "denied", actor=principal.actor, device=principal.device)
+        raise
     if not confirmed:
         raise HTTPException(403, "Owner confirmation and valid enrollment required.")
     return code

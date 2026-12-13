@@ -134,7 +134,26 @@ def test_lost_reply_across_service_lifetimes(tmp_path, paired_client, brief):
         owner.post("/api/commands", json=brief)
     with TestClient(create_app(tmp_path), base_url=str(owner.base_url),
                     headers=owner.headers, cookies=owner.cookies) as restarted:
+        saved = restarted.get("/api/receipts/" + brief["request_id"])
+        assert saved.is_success and saved.json()["version"] == 1
         replay = restarted.post("/api/commands", json=dict(reversed(list(brief.items()))))
-        assert replay.is_success and replay.json()["version"] == 1
-        assert restarted.get("/api/receipts/" + brief["request_id"]).json() == replay.json()
+        assert replay.is_success and replay.json() == saved.json()
         assert len(restarted.get("/api/commissions/C1").json()["history"]) == 1
+
+
+def test_expiry_during_enrollment_audits_denial(owner, passphrase, monkeypatch):
+    from tus import access
+
+    home = owner.app.state.home
+    session = owner.get("/api/session").json()
+    with closing(connect(home)) as db:
+        expiry = db.execute("SELECT expires_at FROM device WHERE id=?", (session["device"],)).fetchone()[0]
+    times = iter([expiry - 1, expiry])
+    monkeypatch.setattr(access, "_now", lambda: next(times, expiry))
+    body = {"role": "operator", "device": "work", "scope": ["C1"], "passphrase": passphrase}
+    assert owner.post("/api/enroll", json=body).status_code == 401
+    with closing(connect(home)) as db:
+        assert not db.execute("SELECT 1 FROM pair_challenge").fetchone()
+        events = db.execute("SELECT outcome FROM audit WHERE action='enroll' AND actor=? AND device=? ORDER BY id",
+                            (session["actor"], session["device"]))
+        assert [row["outcome"] for row in events] == ["granted", "denied"]
