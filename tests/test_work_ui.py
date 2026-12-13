@@ -1,0 +1,168 @@
+import pytest
+from playwright.sync_api import expect
+
+
+def button(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def open_trial(page):
+    page.get_by_role("link", name="C1 · Series research").first.press("Enter")
+
+
+def approve(page):
+    open_trial(page)
+    for note in ("Audience disputed", "KDSPY unavailable"):
+        page.get_by_role("checkbox", name=note).check()
+    button(page, "Approve").click()
+    expect(page.locator("dialog")).to_contain_text("Revision 1 · main")
+    button(page, "Confirm approval").click()
+
+
+def test_drilldown(work_page, run):
+    run.start()
+    run.start("discovery")
+    run.finish("discovery", handoff={"variant": "main", "checks": {}, "usage": "none",
+                                     "gaps": [], "dependencies": [], "expires_at": "2020-01-01T00:00:00Z"})
+    run.start("marketing", next_check="2020-01-01T00:00:00Z")
+    assert run.send("attempt.block", task="marketing", next_check="2020-01-01T00:00:00Z",
+                    evidence="missed").is_success
+    p = work_page
+    button(p, "Agents").first.click()
+    p.get_by_text("Chief of Staff", exact=True).click()
+    p.get_by_text("Discovery", exact=True).click()
+    for label in ("Operator-reported", "unknown", "stale", "/root/discovery"):
+        expect(p.get_by_text(label, exact=True).first).to_be_visible()
+    expect(p.locator("main")).to_contain_text("Market evidence or gaps")
+    expect(p.locator("main")).to_contain_text("2 deployed")
+    expect(p.locator("main")).to_contain_text("2 queued")
+    p.set_viewport_size({"width": 375, "height": 812})
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.fixture
+def drop_reply(ready, work_page):
+    class Dropped:
+        page = work_page
+        read = ready.read
+
+        def confirm_approval(self):
+            def commit(route):
+                assert route.fetch().ok
+                route.abort()
+
+            self.page.route("**/api/commands", commit)
+            self.page.route("**/api/receipts/*", lambda route: route.abort())
+            approve(self.page)
+
+        def reconnect(self):
+            self.page.unroute("**/api/receipts/*")
+            button(self.page, "Retry").click()
+            expect(self.page.locator("#notice")).to_contain_text("accepted")
+
+    return Dropped()
+
+
+def test_lost_reply(drop_reply):
+    drop_reply.confirm_approval()
+    expect(drop_reply.page.get_by_text("Outcome unknown", exact=True)).to_be_visible()
+    expect(button(drop_reply.page, "Approve")).to_be_disabled()
+    drop_reply.reconnect()
+    assert len(drop_reply.read()["decisions"]) == 1
+
+
+def test_directory_and_conflict(ready, work_page):
+    p = work_page
+    p.get_by_role("link", name="County").press("Enter")
+    p.get_by_label("Search County").fill("discovery")
+    p.get_by_text("Discovery", exact=True).first.press("Enter")
+    open_trial(p)
+    for what in ("Revision 1 · main", "Demand unknown", "Wait for data"):
+        expect(p.locator("main")).to_contain_text(what)
+    button(p, "Defer").click()
+    assert ready.send("decision.return", change="Revise figures").is_success
+    button(p, "Confirm deferral").click()
+    expect(p.locator("#notice")).to_contain_text("Commission version changed")
+    expect(p.locator("main")).to_contain_text("Revise figures")
+    expect(button(p, "Approve")).to_have_count(0)
+    assert len(ready.read()["decisions"]) == 1
+
+
+def test_new_brief_and_stop(work_page, run):
+    p = work_page
+    p.get_by_role("link", name="New commission").first.click()
+    p.get_by_label("Project name").fill("Research")
+    p.get_by_label("Owner brief").fill("Test the audience")
+    p.context.set_offline(True)
+    expect(button(p, "Issue brief")).to_be_disabled()
+    p.context.set_offline(False)
+    button(p, "Retry").click()
+    expect(p.locator("#error")).to_be_hidden()
+    expect(p.get_by_label("Owner brief")).to_have_value("Test the audience")
+    button(p, "Issue brief").click()
+    expect(p.locator("#notice")).to_contain_text("queued")
+    expect(p.locator("#workspace h1")).to_have_text("Research")
+    run.start()
+    button(p, "Stop dispatch").click()
+    button(p, "Confirm stop").click()
+    expect(p.locator("#notice")).to_contain_text("dispatch.stop")
+    button(p, "Agents").click()
+    p.get_by_role("link", name="All commissions").click()
+    expect(p.locator("main")).to_contain_text("1 outstanding")
+
+
+def test_operator_enrollment_and_files(work_page, run, browser, passphrase):
+    p = work_page
+    p.get_by_role("link", name="Access").click()
+    p.get_by_label("Device name").fill("Operator")
+    p.get_by_label("C1 · Series research").check()
+    p.get_by_label("Owner confirmation passphrase").fill(passphrase)
+    button(p, "Create pairing code").click()
+    code = p.locator("code").inner_text()
+    with browser.new_context() as profile:
+        op = profile.new_page()
+        op.goto(p.url.split("#")[0])
+        op.get_by_label("Pairing code").fill(code)
+        op.get_by_label("Pairing code").press("Enter")
+        open_trial(op)
+        expect(op.locator("#limits")).to_contain_text("operator")
+        expect(op.get_by_role("link", name="County")).to_have_count(0)
+        expect(button(op, "Cancel commission")).to_have_count(0)
+        for action, label in (("intent", "Record intent"), ("dispatch", "Record dispatch"),
+                              ("ack", "Record acknowledgment")):
+            op.locator("summary").filter(has_text="Chief of Staff").first.click()
+            if action == "intent":
+                op.get_by_label("Session reference").fill("trial")
+            else:
+                op.locator("summary").filter(has_text=label).click()
+                op.get_by_label("Receipt and evidence files").filter(visible=True).set_input_files({
+                    "name": action + ".txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+                })
+            if action == "dispatch":
+                op.get_by_label("Actual worker path").fill("/root/chief")
+            op.get_by_label("Next check").filter(visible=True).fill("2030-01-01T10:00")
+            button(op, label).click()
+            expect(op.locator("#notice")).to_contain_text("attempt." + action)
+        assert run.read()["attempts"][0]["state"] == "working"
+        button(op, "Agents").click()
+        op.get_by_text("Chief of Staff", exact=True).click()
+        op.locator("summary").filter(has_text="dispatch ·").click()
+        button(op, "dispatch.txt").click()
+        expect(op.locator("pre")).to_contain_text("synthetic receipt")
+
+
+def test_revision_and_comparison(ready, work_page):
+    p = work_page
+    open_trial(p)
+    p.get_by_text("Send back", exact=True).click()
+    p.get_by_label("One change").fill("Show the range")
+    button(p, "Request revision").click()
+    expect(p.locator("dialog")).to_contain_text("Show the range")
+    button(p, "Confirm revision").click()
+    expect(p.locator("#notice")).to_contain_text("decision.return")
+    ready.start()
+    ready.finish()
+    button(p, "Refresh").click()
+    expect(p.get_by_role("heading", name="Revision 2 · main")).to_be_visible()
+    p.locator("summary").filter(has_text="decision.return").click()
+    expect(p.get_by_role("heading", name="Revision 1 · main")).to_be_visible()

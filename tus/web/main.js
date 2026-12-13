@@ -27,7 +27,10 @@ async function request(path, options = {}) {
     signal: options.signal || AbortSignal.timeout(10000),
   });
   if (response.status === 401) showPair();
-  if (!response.ok) throw Object.assign(new Error("Request failed"), {status: response.status});
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(problem.detail || "Request failed"), {status: response.status});
+  }
   return response;
 }
 
@@ -40,7 +43,7 @@ function showPair() {
   session = null;
   clearPreviews();
   workspace.replaceChildren();
-  $("#session").hidden = error.hidden = true;
+  $("#session").hidden = error.hidden = $("#notice").hidden = true;
   pair.hidden = false;
   document.title = "Pair browser · TUS";
   $("#code").focus();
@@ -291,9 +294,96 @@ function render(record, discovery) {
   }
 }
 
+export {request, node, group, link, workspace, session};
+const notice = $("#notice");
+let sending = false;
+let message = "";
+
+export function announce(...items) {
+  notice.replaceChildren(...items);
+  notice.hidden = false;
+  notice.focus();
+}
+
+function lockCommands() {
+  for (const button of workspace.querySelectorAll("button[data-command]")) {
+    button.disabled = sending || !error.hidden || !navigator.onLine;
+  }
+}
+
 function disconnected() {
   $("#connection").textContent = "Disconnected";
   error.hidden = false;
+  workspace.querySelector("dialog[open]")?.close();
+  lockCommands();
+}
+
+export function post(path, body) {
+  return api(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+}
+
+// Keep only the lookup key across reloads. A reconnect never sends a command.
+const pendingKey = () => "tus-receipt-" + session.device;
+function recorded(row) {
+  return [row.target, row.action, row.status, "v" + row.version, "Receipt " + row.request_id].join(" · ");
+}
+
+async function reconcile() {
+  const key = pendingKey();
+  const id = sessionStorage.getItem(key);
+  if (!id || sending) return;
+  announce(node("strong", "Outcome unknown"), " · Checking receipt " + id);
+  try {
+    message = recorded(await api("/api/receipts/" + encodeURIComponent(id)));
+  } catch (failure) {
+    if (failure.status !== 404) throw failure;
+    message = "No receipt found for " + id + ". Check the latest history before making a fresh choice.";
+  }
+  sessionStorage.removeItem(key);
+}
+
+export async function command(row, action, payload, files = []) {
+  if (sending || !session || !error.hidden || !navigator.onLine) return;
+  const key = pendingKey();
+  const request_id = crypto.randomUUID();
+  sending = true;
+  notice.hidden = true;
+  lockCommands();
+  try {
+    for (const file of files) {
+      const query = new URLSearchParams({name: file.name, attempt: payload.attempt});
+      const stored = await api("/api/commissions/" + row.id + "/evidence?" + query,
+        {method: "POST", body: file});
+      payload.evidence.push(stored.id);
+    }
+    if (!navigator.onLine || !error.hidden) return disconnected();
+    sessionStorage.setItem(key, request_id);
+    const result = await post("/api/commands",
+      {request_id, action, payload, target: row.id, version: row.version});
+    message = recorded(result);
+  } catch (failure) {
+    if (!failure.status || failure.status >= 500) {
+      disconnected();
+      if (sessionStorage.getItem(key)) {
+        announce(node("strong", "Outcome unknown"), " · Receipt " + request_id);
+        sending = false;
+        return load();
+      }
+      return announce("Unable to prepare the command. Check storage and connectivity.");
+    }
+    if (failure.status !== 409) {
+      sessionStorage.removeItem(key);
+      if (session) announce(failure.message);
+      return;
+    }
+    message = failure.message + " Review the latest record and choose again.";
+  } finally {
+    sending = false;
+    if (!message) lockCommands();
+  }
+  sessionStorage.removeItem(key);
+  if (location.hash === "#" + row.id) await load();
+  else location.hash = row.id;
 }
 
 async function load() {
@@ -303,16 +393,37 @@ async function load() {
     if (current !== generation) return;
     session = principal;
     pair.hidden = true;
+    await reconcile();
     const desk = await api("/api/desk");
-    const record = await api("/api/commissions/CL01");
+    const work = await import("./work.js");
     if (current !== generation) return;
-    $("#limits").textContent = session.role + " · This Mac · Read-only";
+    const target = location.hash.slice(1) || "desk";
+    const owner = session.role === "owner";
+    const historical = owner && (target === "evidence" || route.some(([id]) => id === target));
+    if (historical) {
+      const record = await api("/api/commissions/CL01");
+      if (current !== generation) return;
+      render(record, desk.discovery);
+    } else {
+      clearPreviews();
+      workspace.replaceChildren();
+    }
+    await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical);
+    if (current !== generation) return;
+    $("#limits").textContent = session.role + " · This Mac " + session.device.slice(0, 6) +
+      (owner ? " · Management · CL01 read-only" : " · Assigned work only");
     $("#verified").textContent = "Last verified " + new Date().toLocaleString();
     $("#connection").textContent = "Connected";
     $("#session").hidden = false;
-    error.hidden = true;
-    render(record, desk.discovery);
-  } catch {
+    error.hidden = notice.hidden = true;
+    if (!historical) {
+      $("#content").focus();
+      window.scrollTo(0, 0);
+    }
+    if (message) announce(message);
+    message = "";
+    lockCommands();
+  } catch (failure) {
     if (current === generation) disconnected();
   }
 }
@@ -327,6 +438,9 @@ window.addEventListener("hashchange", () => {
   else load();
 });
 window.addEventListener("offline", disconnected);
+window.addEventListener("online", () => {
+  if (session && sessionStorage.getItem(pendingKey()) && !sending) load();
+});
 setInterval(async () => {
   if (!session || !error.hidden || document.hidden) return;
   try {
@@ -336,3 +450,36 @@ setInterval(async () => {
   }
 }, 15000);
 load();
+
+export function styled(tag, className, ...children) {
+  return Object.assign(node(tag, ...children), {className});
+}
+
+export function button(label, onclick, writes = false) {
+  const control = Object.assign(node("button", label), {type: "button", onclick});
+  if (writes) control.dataset.command = "";
+  else control.className = "secondary";
+  return control;
+}
+
+export function form(label, submit, ...fields) {
+  const save = button(label, null, true);
+  save.type = "submit";
+  const element = node("form", ...fields, save);
+  element.onsubmit = event => {
+    event.preventDefault();
+    if (!save.disabled) submit(new FormData(element), element);
+  };
+  return element;
+}
+
+export function field(label, name, value = "", type = "text", required = true) {
+  const input = type === "area" ? node("textarea") : Object.assign(node("input"), {type});
+  Object.assign(input, {name, required});
+  if (type === "checkbox") {
+    input.checked = Boolean(value);
+    return styled("label", "check", input, label);
+  }
+  if (type !== "file") input.value = value;
+  return node("label", label, input);
+}

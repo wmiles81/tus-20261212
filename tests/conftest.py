@@ -100,18 +100,13 @@ def owner(tmp_path, source, paired_client, passphrase):
 def desk_page(page: Page, tmp_path, source, monkeypatch, request):
     """Pair a real browser against a private, pre-imported loopback server."""
     import shutil
-    import socket
     import wave
-    import threading
-    import time
     from io import StringIO
     from types import SimpleNamespace
 
-    import uvicorn
     from playwright.sync_api import expect
 
     from tus import access
-    from tus.app import HOST, create_app
     from tus.cl01 import import_cl01
 
     (source / "Perry-Performance-Review_v1.md").write_text(
@@ -136,11 +131,26 @@ def desk_page(page: Page, tmp_path, source, monkeypatch, request):
         patch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
         code = access.issue_pair(home)
 
+    for paired in _serve_browser(page, home, code):
+        expect(page.get_by_role("link", name="Last Light", exact=True)).to_be_visible()
+        yield paired
+
+
+def _serve_browser(page, home, code, *, lifespan="on"):
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from playwright.sync_api import expect
+
+    from tus.app import HOST, create_app
+
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(
-            create_app(home, port=port), proxy_headers=False, access_log=False, log_level="error",
+            create_app(home, port=port), lifespan=lifespan, proxy_headers=False, access_log=False, log_level="error",
         ))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
@@ -155,7 +165,6 @@ def desk_page(page: Page, tmp_path, source, monkeypatch, request):
             field.focus()
             page.keyboard.insert_text(code)
             page.keyboard.press("Enter")
-            expect(page.get_by_role("link", name="Last Light", exact=True)).to_be_visible()
             yield page
         finally:
             server.should_exit = True
@@ -326,3 +335,16 @@ def run(owner, operator, brief):
 @pytest.fixture
 def ready(run):
     return run.seed()
+
+
+@pytest.fixture
+def work_page(page, run, passphrase):
+    """Use the existing test writer's lifespan, with a separate paired browser."""
+    from playwright.sync_api import expect
+
+    code = run.owner.post("/api/enroll", json={
+        "role": "owner", "device": "test-browser", "scope": [], "passphrase": passphrase,
+    }).json()["code"]
+    for paired in _serve_browser(page, run.home, code, lifespan="off"):
+        expect(page.locator("#session")).to_be_visible()
+        yield paired

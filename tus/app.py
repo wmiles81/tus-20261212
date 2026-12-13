@@ -99,9 +99,11 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             "Referrer-Policy": "no-referrer",
         })
 
-    @app.get("/main.js")
-    def script():
-        return FileResponse(web / "main.js", media_type="text/javascript")
+    @app.get("/{module}.js")
+    def script(module: str):
+        if module not in {"main", "work", "agents", "operator"}:
+            raise HTTPException(404, "Unknown module.")
+        return FileResponse(web / f"{module}.js", media_type="text/javascript")
 
     @app.get("/desk.css")
     def stylesheet():
