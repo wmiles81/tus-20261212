@@ -182,5 +182,12 @@ def restore(backup: Path, fresh_home: Path) -> dict:
             affected = {k: v for k, v in cl01["variant_status"].items() if v != "verified"}
             affected.update({item["evidence_id"]: item["status"] for item in cl01["credits"]
                              if item["status"] in ("missing", "changed", "unverified")})
+            # A producer credit and a recommendation can share a single report.
+            for item in cl01["recommendations"]:
+                if item["status"] != "verified":
+                    affected[f"recommendation/{item['name']}/{item['variant']}"] = item["status"]
+            for item in cl01["operator_work"]:
+                if item["status"] not in ("historical", "verified"):
+                    affected[f"operator_work/{item['name']}/{item['work']}"] = item["status"]
             return {**gaps, "dependent_work": {"CL01": affected} if any(gaps.values()) else {},
                     "interrupted": interrupted, "dispatch_blocked": True, "recovery_required": True}

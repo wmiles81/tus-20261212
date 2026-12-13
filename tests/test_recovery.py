@@ -166,3 +166,33 @@ def test_backup_in_desk(page, run, tmp_path, request):
     label = request.getfixturevalue("work_page").locator("#limits")
     expect(label).to_contain_text("Last verified backup")
     expect(label).not_to_contain_text("unavailable")
+
+
+def test_missing_index_identifies_operator_work(run, tmp_path, source):
+    with offline(run) as home:
+        saved = backup_home(home, tmp_path / "saved")
+    (source / "README.md").unlink()
+    report = restore(saved, tmp_path / "fresh")
+    assert report["missing"] == ["index"]
+    work = report["dependent_work"]["CL01"]
+    assert work["operator_work/Codex/Operated LTX and prepared the camera clips for editorial."] == "missing"
+
+
+@pytest.mark.parametrize("missing", ["Perry-Performance-Review_v1.md", "Performance-Media_v4/07A.mp4"])
+def test_affected_recommendation_separate_from_credit(tmp_path, source, paired_client, missing):
+    from tus.cl01 import import_cl01
+
+    (source / "Perry-Performance-Review_v1.md").write_text("By `/root/perry_nance`\nStart with Cast 1, A.\n")
+    home = tmp_path / "home"
+    import_cl01(home, source)
+    with paired_client(home):
+        pass
+    saved = backup_home(home, tmp_path / "saved")
+    (source / missing).unlink()
+    work = restore(saved, tmp_path / "fresh")["dependent_work"]["CL01"]
+    assert work["recommendation/Perry Nance/Cast 1 A"] == "missing"
+    if missing.endswith(".md"):
+        assert work["Perry-Performance-Review"] == "missing"
+    else:
+        assert "Perry-Performance-Review" not in work
+        assert work["38"] == "missing"
