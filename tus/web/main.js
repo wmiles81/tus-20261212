@@ -420,7 +420,7 @@ async function reconcile(id, current) {
   try {
     const row = await api("/api/receipts/" + encodeURIComponent(id));
     if (current !== generation) return;
-    message = recorded(row);
+    return {key, text: recorded(row)};
   } catch (failure) {
     if (current !== generation) return;
     if (failure.status === 403) {
@@ -432,9 +432,8 @@ async function reconcile(id, current) {
       return;
     }
     if (failure.status !== 404) throw failure;
-    message = "No receipt found for " + id + ". Check the latest history before making a fresh choice.";
+    return {key, text: "No receipt found for " + id + ". Check the latest history before making a fresh choice."};
   }
-  localStorage.removeItem(key);
 }
 
 export async function command(row, action, payload, files = [], options = {}) {
@@ -505,14 +504,16 @@ export async function load(requestId = null, returning = false) {
     if (session && (principal.device !== session.device || principal.version !== session.version)) clearPrivateView();
     session = principal;
     pair.hidden = true;
+    const recovered = [];
     if (!sending) {
       const ids = pendingIds();
       // Only prioritize an ID already owned by this paired device.
       const index = ids.indexOf(requestId);
       if (index > 0) [ids[0], ids[index]] = [ids[index], ids[0]];
       for (const id of ids) {
-        await reconcile(id, current);
+        const outcome = await reconcile(id, current);
         if (current !== generation) return;
+        if (outcome) recovered.push(outcome);
       }
     }
     const desk = await api("/api/desk");
@@ -553,7 +554,11 @@ export async function load(requestId = null, returning = false) {
     }
     const prefix = pendingKey() + "-unresolved-";
     const unresolved = Object.keys(localStorage).filter(k => k.startsWith(prefix));
-    if (message || unresolved.length) announce(message, ...unresolved.map(unresolvedReceipt));
+    if (message || recovered.length || unresolved.length) {
+      announce(message, ...recovered.map(outcome => node("p", outcome.text)), ...unresolved.map(unresolvedReceipt));
+      // A failed second lookup or interrupted Desk load must leave the whole batch recoverable.
+      for (const {key} of recovered) localStorage.removeItem(key);
+    }
     message = "";
     lockCommands();
   } catch (failure) {
@@ -571,13 +576,15 @@ window.addEventListener("hashchange", () => {
   else load();
 });
 window.addEventListener("offline", disconnected);
-window.addEventListener("online", () => {
-  if (suspended) return;
-  if (root.hasAttribute("data-suspended") || (session && !sending && pendingIds().length)) resume();
-});
+function reconnect() {
+  if (!suspended && !document.hidden && !sending && navigator.onLine && !error.hidden) resume();
+}
+// Let a flapping network settle. Retry remains immediate.
+window.addEventListener("online", () => setTimeout(reconnect, 400));
 let beat = 0;
 async function heartbeat() {
-  if (suspended || !session || !error.hidden || document.hidden) return;
+  if (!error.hidden) return reconnect();
+  if (suspended || !session || document.hidden) return;
   const current = generation, token = ++beat;
   const watching = permission;
   try {

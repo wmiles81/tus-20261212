@@ -182,3 +182,59 @@ def test_management(phone, passphrase):
     expect(p.locator("#notice")).to_contain_text("budget.set")
     fits(p)
     shot(p, "management")
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_reconnect_without_command(phone, run, passphrase, revoked):
+    p = phone
+    p.get_by_role("link", name="New commission").first.click()
+    p.get_by_label("Owner brief").fill("Unsent idea")
+    p.context.set_offline(True)
+    expect(button(p, "Issue brief")).to_be_disabled()
+    if revoked:
+        change_browser(run.owner, passphrase, "device.revoke")
+    p.context.set_offline(False)
+    expect(p.locator("#error")).to_be_hidden()
+    if revoked:
+        expect(p.locator("#pair")).to_be_visible()
+        expect(p.locator("#workspace")).to_be_empty()
+    else:
+        expect(button(p, "Issue brief")).to_be_enabled()
+        expect(p.get_by_label("Owner brief")).to_have_value("Unsent idea")
+        expect(p.locator("#connection")).to_contain_text("Connected")
+
+
+def test_two_receipts_on_restart(phone, run, brief):
+    p = phone
+    assert run.owner.post("/api/commands", json=dict(brief, target="C2", request_id="second")).is_success
+    q = p.context.new_page()
+    q.goto(p.url + "#C2")
+    open_trial(p)
+    posts = []
+
+    def drop(route):
+        posts.append(route.request.post_data_json["request_id"])
+        assert route.fetch().ok
+        route.abort()
+
+    # Both tabs hold their own open decision before either loses its reply.
+    for tab in (p, q):
+        button(tab, "Cancel commission").click()
+        tab.route("**/api/commands", drop)
+        tab.route("**/api/receipts/*", lambda route: route.abort())
+    for tab in (p, q):
+        button(tab, "Confirm cancellation").click()
+        expect(tab.locator("#notice")).to_contain_text("Checking receipt")
+        tab.close()
+    assert len(set(posts)) == 2
+    fresh = p.context.new_page()
+    fresh.route("**/api/desk", lambda route: route.abort())
+    fresh.goto(p.url)
+    expect(fresh.locator("#error")).to_be_visible()
+    assert set(fresh.evaluate("Object.values(localStorage)")) >= set(posts)
+    fresh.unroute("**/api/desk")
+    button(fresh, "Retry").click()
+    expect(fresh.locator("#session")).to_be_visible()
+    for request_id in posts:
+        expect(fresh.locator("#notice")).to_contain_text(request_id)
+    assert fresh.evaluate("Object.keys(localStorage)") == ["tus-proof"]
