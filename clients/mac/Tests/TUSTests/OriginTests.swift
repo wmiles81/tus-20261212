@@ -14,3 +14,73 @@ final class OriginTests: XCTestCase {
         }
     }
 }
+
+extension OriginTests {
+    func testClientOrigin() {
+        let origin = URL(string: "https://desk.test")!
+        XCTAssertTrue(DeskView.allows(origin.appendingPathComponent("api/desk"), enrolledOrigin: origin))
+        XCTAssertTrue(DeskView.allows(URL(string: "https://desk.test:443/#agents")!, enrolledOrigin: origin))
+        for bad in ["https://desk.test.example", "https://desk.test:444", "http://desk.test",
+                    "https://user@desk.test", "https://@desk.test", "http://127.0.0.1:8765/"] {
+            XCTAssertFalse(DeskView.allows(URL(string: bad)!, enrolledOrigin: origin))
+        }
+        XCTAssertFalse(DeskView.allows(origin))
+        for bad in ["http://desk.test", "https://desk.test/a", "https://desk.test?", "https://desk.test#",
+                    "https://desk.test:0", "https://desk.test:65536", "https://user@desk.test",
+                    "https://localhost", "https://127.0.0.1", "https://desk.test\n"] {
+            XCTAssertNil(DeskView.privateOrigin(bad))
+        }
+        XCTAssertEqual(DeskView.privateOrigin("https://desk.test:8443/")?.port, 8443)
+    }
+}
+
+import AppKit
+import Network
+import SwiftUI
+import WebKit
+
+// Test-only trust for an isolated, ephemeral TLS peer. Production uses system trust.
+private final class SyntheticDesk: DeskView.Coordinator {
+    func webView(_ view: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.host == "desk.test", let trust = challenge.protectionSpace.serverTrust
+        else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
+extension OriginTests {
+    @MainActor
+    func testWebKitRedirectAndSubrequests() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Test proxy requires macOS 14") }
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = Process()
+        server.currentDirectoryURL = dir
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        server.arguments = [root.appendingPathComponent("tests/webkit_proxy.py").path]
+        try server.run()
+        defer { server.terminate(); server.waitUntilExit() }
+        func seen(_ name: String) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) }
+        for _ in 0..<100 where !seen("port") && server.isRunning { try await Task.sleep(nanoseconds: 50000000) }
+        let port = try String(contentsOf: dir.appendingPathComponent("port"), encoding: .utf8)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore.proxyConfigurations = [
+            ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(port))))
+        ]
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
+        let origin = try XCTUnwrap(DeskView.privateOrigin("https://desk.test"))
+        let coordinator = SyntheticDesk(failed: .constant(false), origin: origin)
+        coordinator.load(view)
+        for _ in 0..<120 where !seen("jump") { try await Task.sleep(nanoseconds: 50000000) }
+        try await Task.sleep(nanoseconds: 400000000)
+        XCTAssertTrue(seen("image"))
+        XCTAssertTrue(seen("jump"))
+        XCTAssertFalse(seen("leak"))
+        withExtendedLifetime(coordinator) { view.stopLoading() }
+    }
+}

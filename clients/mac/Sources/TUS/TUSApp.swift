@@ -5,18 +5,40 @@ struct TUSApp: App {
     @State private var failed = false
     @State private var help = false
 
+    @AppStorage("privateOrigin") private var address = ""
+    private let host = Bundle.main.bundleIdentifier == "local.tus.desk"
+        && Bundle.main.object(forInfoDictionaryKey: "TUSCheckout") is String
+
+    private var origin: URL? { host ? DeskView.desk : DeskView.privateOrigin(address) }
+
+    @ViewBuilder private var setup: some View {
+        if host {
+            Setup()
+        } else {
+            PrivateSetup(address: address) { value in
+                address = value
+                failed = false
+                help = false
+            }
+        }
+    }
+
     var body: some Scene {
         Window("TUS · Executive Desk", id: "desk") {
             Group {
-                if failed {
+                if origin == nil {
+                    setup.padding()
+                } else if failed {
                     VStack(spacing: 18) {
-                        Text("Can’t reach the local Desk").font(.title)
-                        Text("Start the service on this Mac, then reconnect. Check history for any unconfirmed action.")
+                        Text(host ? "Can’t reach the local Desk" : "Can’t reach the private Desk").font(.title)
+                        Text(host ? "Start the service on this Mac, then reconnect." :
+                             "Check your private connection and the service on Coltrane.")
+                        Text("Check history for any unconfirmed action.")
                         Button("Reconnect") { failed = false }.keyboardShortcut(.defaultAction)
-                        Setup()
+                        setup
                     }.padding()
-                } else {
-                    DeskView(failed: $failed)
+                } else if let origin {
+                    DeskView(failed: $failed, origin: origin).id(origin)
                 }
             }
             .frame(minWidth: 760, minHeight: 600)
@@ -26,8 +48,8 @@ struct TUSApp: App {
             }
             .sheet(isPresented: $help) {
                 VStack {
-                    Setup()
-                    Button("Done") { help = false }.keyboardShortcut(.defaultAction)
+                    setup
+                    Button("Done") { help = false }
                 }.padding()
             }
         }
@@ -53,5 +75,26 @@ private struct Setup: View {
                 NSWorkspace.shared.selectFile(checkout + "/docs/first-release.md", inFileViewerRootedAtPath: "")
             }
         }.frame(width: 540, alignment: .leading).textSelection(.enabled)
+    }
+}
+
+private struct PrivateSetup: View {
+    @State var address: String
+    let connect: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Connect to Coltrane").font(.title2.bold())
+            Text("Join the private network. Verify this exact HTTPS address with the Owner before entering a pairing code.")
+            TextField("https://desk.example.test", text: $address)
+                .textFieldStyle(.roundedBorder)
+            if let origin = DeskView.privateOrigin(address) {
+                Button("Connect to " + origin.absoluteString) { connect(origin.absoluteString) }
+            } else {
+                Text("Use a lowercase DNS name and optional port. Leave out credentials and paths.")
+            }
+            Text("On a trusted management device, open Access. Issue a separate code for this app, then pair within five minutes. Start with companion access for inspection.")
+            Text("Changing the address keeps sessions separate. Revoke the old enrollment in Access management before moving to another service.")
+        }.frame(width: 500, alignment: .leading)
     }
 }

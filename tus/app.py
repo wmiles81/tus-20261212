@@ -18,6 +18,7 @@ from .management import overview
 from .devices import confirm, inventory, session_view
 from .db import connect, home_lock, migrate, record_audit
 from .evidence import PREVIEW_TYPES, commission_detail, read_preview
+from .remote import private_origin
 
 
 HOST = "127.0.0.1"
@@ -82,15 +83,32 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
                 denied(action, target, principal)
             raise
 
+    def registered_origin(hosts: list[str]) -> str | None:
+        remote = private_origin(home)
+        if not remote or hosts != [remote.removeprefix("https://")]:
+            return None
+        with access_db(home) as db:
+            ready = db.execute("""SELECT 1 FROM owner, recovery_state
+                                  WHERE verifier IS NOT NULL AND proof IS NULL
+                                  AND EXISTS (SELECT 1 FROM device WHERE revoked_at IS NULL)""").fetchone()
+        return remote if ready else None
+
     @app.middleware("http")
-    async def local_boundary(request: Request, call_next):
-        if request.headers.getlist("Host") != [authority]:
+    async def desk_boundary(request: Request, call_next):
+        hosts = request.headers.getlist("Host")
+        origins = request.headers.getlist("Origin")
+        forwarded = any(key in {"forwarded", "x-real-ip", "x-forwarded"} or key.startswith("x-forwarded-")
+                        for key in request.headers)
+        local = hosts == [authority]
+        remote = None if local else await run_in_threadpool(registered_origin, hosts)
+        if forwarded or (not local and not remote):
             await run_in_threadpool(denied, "http-host", "local-service")
             response = JSONResponse({"detail": "Host denied."}, status_code=403)
-        elif request.method not in SAFE_METHODS and request.headers.getlist("Origin") != [origin]:
+        elif (request.method not in SAFE_METHODS or origins) and origins != [remote or origin]:
             await run_in_threadpool(denied, "http-origin", "local-service")
             response = JSONResponse({"detail": "Origin denied."}, status_code=403)
         else:
+            request.state.private_origin = remote
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -124,10 +142,11 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         return FileResponse(web / "desk.css", media_type="text/css")
 
     @app.post("/api/pair")
-    def pair(body: PairBody, response: Response):
-        session, proof, role = redeem_pair(home, body.code)
+    def pair(body: PairBody, response: Response, request: Request):
+        remote = request.state.private_origin
+        session, proof, role = redeem_pair(home, body.code, origin=remote)
         response.set_cookie(
-            COOKIE, session, httponly=True, samesite="strict", max_age=SESSION_SECONDS,
+            COOKIE, session, secure=bool(remote), httponly=True, samesite="strict", max_age=SESSION_SECONDS,
         )
         return {"role": role, "proof": proof}
 

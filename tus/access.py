@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 
 from .db import connect, home_lock, migrate, record_audit
+from .remote import private_origin
 
 
 COOKIE = "tus_session"
@@ -110,9 +111,14 @@ def issue_pair(home: Path, *, recovery: str | None = None, old_host_isolated: bo
         return code
 
 
-def _session_digest(cookie: str, proof: str) -> str:
+def _pair_digest(code: str, origin: str | None) -> str:
+    return _digest(f"{origin} {code}" if origin else code)
+
+
+def _session_digest(cookie: str, proof: str, origin: str | None = None) -> str:
     # Bind the host-wide cookie to a separate origin-scoped capability.
-    return _digest(f"tus session {cookie}.{proof}")
+    prefix = f"tus private {origin}" if origin else "tus session"
+    return _digest(f"{prefix} {cookie}.{proof}")
 
 
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
@@ -195,7 +201,7 @@ def enroll(home: Path, principal: Principal, body: dict) -> str:
                 ceiling = '["read"]' if role == "companion" else '["*"]'
                 db.execute("""INSERT INTO pair_challenge(code_digest,expires_at,issuer,role,label,scope,
                               machine,ceiling,issuer_version) SELECT ?,?,id,?,?,?,?,?,version FROM device WHERE id=?""",
-                           (_digest(code), _now()+PAIR_SECONDS, "owner" if role == "companion" else role,
+                           (_pair_digest(code, private_origin(home)), _now()+PAIR_SECONDS, "owner" if role == "companion" else role,
                             label.strip(), json.dumps(scope), machine, ceiling, principal.device))
             record_audit(db, "enroll", "device", "granted" if confirmed else "denied",
                          actor=principal.actor, device=principal.device, grant="owner-proof" if confirmed else None)
@@ -208,14 +214,17 @@ def enroll(home: Path, principal: Principal, body: dict) -> str:
     return code
 
 
-def redeem_pair(home: Path, code: str) -> tuple[str, str, str]:
+def redeem_pair(home: Path, code: str, *, origin: str | None = None) -> tuple[str, str, str]:
     """Only an offline recovery challenge replaces existing sessions."""
     with access_db(home) as db:
         db.execute("BEGIN IMMEDIATE")
         now = _now()
         row = db.execute("""SELECT c.* FROM pair_challenge c JOIN machine m ON c.machine=m.id
-                            WHERE c.code_digest=? AND c.expires_at>? AND m.lost_at IS NULL""",
-                         (_digest(code), now)).fetchone()
+                            WHERE c.code_digest IN (?,?) AND c.expires_at>? AND m.lost_at IS NULL""",
+                         (_pair_digest(code, origin), _pair_digest(code, origin or private_origin(home)), now)).fetchone()
+        # Only an enrolled management device may issue a private challenge.
+        if origin and row and row["issuer"] is None:
+            row = None
         if row and row["issuer"]:
             issuer = Principal(OWNER, "owner", row["issuer"], row["issuer_version"])
             try:
@@ -235,10 +244,10 @@ def redeem_pair(home: Path, code: str) -> tuple[str, str, str]:
                 db.execute("UPDATE device SET session_digest=lower(hex(randomblob(32)))")
                 db.execute("DELETE FROM pair_challenge")
             else:
-                db.execute("DELETE FROM pair_challenge WHERE code_digest=?", (_digest(code),))
+                db.execute("DELETE FROM pair_challenge WHERE code_digest=?", (row["code_digest"],))
             db.execute("""INSERT INTO device(id,owner_id,session_digest,expires_at,role,label,scope,machine,ceiling)
                           VALUES (?,?,?,?,?,?,?,?,?)""",
-                       (device, OWNER, _session_digest(session, proof), now + SESSION_SECONDS,
+                       (device, OWNER, _session_digest(session, proof, origin), now + SESSION_SECONDS,
                         row["role"], row["label"], row["scope"], row["machine"], row["ceiling"]))
             record_audit(db, "pair", row["role"], "granted", actor=_actor(row), device=device, grant="pair-code")
             return session, proof, row["role"]
@@ -343,7 +352,7 @@ def require(request: Request, action: str, target: str) -> Principal:
     proof = proofs[0] if len(proofs) == 1 else ""
     with access_db(request.app.state.home) as db:
         row = db.execute("SELECT id, role, version FROM device WHERE session_digest=?",
-                         (_session_digest(cookie, proof),)).fetchone()
+                         (_session_digest(cookie, proof, request.state.private_origin),)).fetchone()
         principal = Principal(_actor(row), row["role"], row["id"], row["version"]) if row else None
         csrf = request.headers.getlist("X-TUS-CSRF")
         status = 200

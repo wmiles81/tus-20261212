@@ -6,6 +6,13 @@ let session;
 let generation = 0;
 const proofKey = "tus-proof";
 const previews = new Set();
+const privateDesk = location.protocol === "https:";
+if (privateDesk) {
+  pair.querySelector(".eyebrow").textContent = "Private access · " + location.host;
+  pair.querySelector("h1 + p").textContent =
+    "Use a code from Access on an enrolled management device within five minutes. Keep terminal and recovery codes on Coltrane.";
+  pair.querySelector(".muted").textContent = "Pair this app and each browser profile separately.";
+}
 
 function clearPreviews() {
   for (const url of previews) URL.revokeObjectURL(url);
@@ -23,7 +30,7 @@ async function request(path, options = {}) {
     headers.set("X-TUS-CSRF", session.csrf);
   }
   const response = await fetch(url, {
-    ...options, headers, credentials: "same-origin", mode: "same-origin",
+    ...options, headers, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
     signal: options.signal || AbortSignal.timeout(10000),
   });
   if (response.status === 401) showPair();
@@ -446,7 +453,7 @@ async function load() {
         (backup ? new Date(backup).toLocaleString() : "unavailable");
     }
     $("#verified").textContent = "Last verified " + new Date().toLocaleString();
-    $("#connection").textContent = "Connected";
+    $("#connection").textContent = privateDesk ? "Connected · " + location.origin : "Connected";
     $("#session").hidden = false;
     error.hidden = notice.hidden = true;
     if (!historical) {

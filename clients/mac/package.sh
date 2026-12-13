@@ -15,7 +15,7 @@ fail() { echo "$*" >&2; exit 1; }
 loaded() { launchctl print "$job" >/dev/null 2>&1; }
 
 case "${1:-install}" in
-install)
+install|--client-only)
     [[ ! -e "$app" && ! -L "$app" ]] || fail "Quit TUS and move the existing $app aside before installing."
     swift build -c release --package-path clients/mac
     bin=$(swift build -c release --package-path clients/mac --show-bin-path)
@@ -26,11 +26,18 @@ install)
     mkdir -p "$contents/MacOS"
     install -m 700 "$bin/TUS" "$contents/MacOS/TUS"
     cp clients/mac/Info.plist "$contents/Info.plist"
-    plutil -insert TUSCheckout -string "$root" "$contents/Info.plist"
+    if [[ "${1:-install}" == --client-only ]]; then
+        guide=docs/private-access.md
+        plutil -replace CFBundleIdentifier -string local.tus.client "$contents/Info.plist"
+        plutil -remove NSAppTransportSecurity "$contents/Info.plist"
+    else
+        guide=docs/first-release.md
+        plutil -insert TUSCheckout -string "$root" "$contents/Info.plist"
+    fi
     codesign --force --sign - "$stage/TUS.app"
     codesign --verify --strict "$stage/TUS.app"
     mv -n "$stage/TUS.app" "$app"
-    echo "Installed $app. See docs/first-release.md for pairing and startup."
+    echo "Installed $app. See $guide for setup and pairing."
     exit 0 ;;
 status)
     if loaded; then
@@ -41,7 +48,7 @@ status)
     [[ ! -e "$agent" ]] || echo "Login service configured at $agent."
     exit 0 ;;
 start|stop) ;;
-*) fail "Usage: bash clients/mac/package.sh [install|start|stop|status]" ;;
+*) fail "Usage: bash clients/mac/package.sh [install|--client-only|start|stop|status]" ;;
 esac
 
 # Only manage our own matching definition. Never replace another checkout's agent.
