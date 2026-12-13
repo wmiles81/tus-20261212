@@ -174,13 +174,16 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                 db.execute("SAVEPOINT mutation")
                 started = True
                 if action in batches.ACTIONS:
-                    result = batches.apply(db, principal, command)
+                    result = batches.apply(db, principal, command, home)
+                    payload = command["payload"]
+                    if action == "job.return":
+                        payload = {k: v for k, v in payload.items() if k != "data"}
                     code = result.pop("code", None)
                     result.update(action=action, target=target, request_id=request_id, version=version)
                     db.execute("""INSERT INTO compute_receipt(request_id,actor,device,digest,target,action,at,payload,result)
                                   VALUES (?,?,?,?,?,?,?,?,?)""",
                                (request_id, principal.actor, principal.device, digest, target, action,
-                                impact.utc_now().isoformat(), canonical(command["payload"]), canonical(result)))
+                                impact.utc_now().isoformat(), canonical(payload), canonical(result)))
                     check(db, principal, action, target)
                     record_audit(db, action, target, "granted", grant=principal.role, **audit)
                     return dict(result, code=code) if code else result

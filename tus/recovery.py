@@ -78,10 +78,20 @@ def _validate(db):
             raise ValueError("Evidence differs from its receipt.")
 
 
+    for result, key, name, size, digest in db.execute("""
+        SELECT r.result,o.id,o.name,o.size,o.sha256 FROM compute_receipt r
+        LEFT JOIN compute_output o USING(request_id) WHERE r.action='job.return'"""):
+        if not key or json.loads(result).get("file") != dict(id=key, name=name, size=size, sha256=digest):
+            raise ValueError("Job output differs from its receipt.")
+
+
 def _manifest(db, path):
     items = [dict(r) for r in db.execute("SELECT id,size,sha256,name FROM evidence ORDER BY id")]
     originals = [dict(r) for r in db.execute("SELECT asset_id,size,sha256 FROM cl01_asset ORDER BY asset_id")]
-    return {"verified_at": db.execute("SELECT last_verified_backup FROM recovery_state").fetchone()[0],
+    jobs = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_output'").fetchone():
+        jobs["jobs"] = [dict(r) for r in db.execute("SELECT id,size,sha256,name FROM compute_output ORDER BY id")]
+    return {**jobs, "verified_at": db.execute("SELECT last_verified_backup FROM recovery_state").fetchone()[0],
             "sha256": hashlib.sha256(_read(path)).hexdigest(), "evidence": items, "external": originals}
 
 
@@ -92,6 +102,18 @@ def _copy_evidence(source, destination, items):
         _write(destination / "evidence" / item["id"], data)
     if verify_manifest(destination, items):
         raise ValueError("Evidence verification failed.")
+
+
+def _copy_jobs(source, destination, items, *, restoring=False):
+    if not items:
+        return
+    root = source / "jobs"
+    if root.is_symlink() or (root / "evidence").is_symlink():
+        raise ValueError("Invalid job directory.")
+    if restoring and set(os.listdir(root / "evidence")) != {item["id"] for item in items}:
+        raise ValueError("Incomplete job directory.")
+    (destination / "jobs").mkdir(mode=0o700)
+    _copy_evidence(root, destination / "jobs", items)
 
 
 def _suspend(db):
@@ -138,6 +160,7 @@ def backup_home(home: Path, destination: Path) -> Path:
                 _validate(db)
                 manifest = _manifest(db, path)
             _copy_evidence(home, stage, manifest["evidence"])
+            _copy_jobs(home, stage, manifest["jobs"])
             _write(stage / "manifest.json", json.dumps(manifest, sort_keys=True).encode())
             if json.loads(_read(stage / "manifest.json")) != manifest:
                 raise ValueError("Manifest verification failed.")
@@ -171,6 +194,7 @@ def _unpack(backup, stage):
                 or set(os.listdir(evidence)) != {i["id"] for i in manifest["evidence"]}):
             raise ValueError("Incomplete evidence directory.")
         _copy_evidence(backup, stage, manifest["evidence"])
+        _copy_jobs(backup, stage, manifest.get("jobs"), restoring=True)
         _suspend(db)
         record_audit(db, "restore", "registry", "granted", grant="local-terminal")
         return [r[0] for r in db.execute("""SELECT id FROM attempt WHERE current=1 AND interrupted=1

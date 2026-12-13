@@ -1,3 +1,4 @@
+import {files} from "./agents.js";
 import {api, command, field, form, group, node} from "./main.js";
 
 function confirmation(row, action, label, payload, ...fields) {
@@ -35,8 +36,10 @@ export async function compute(panel, row) {
   for (const grant of grants) {
     panel.append(group(grant.id + " · " + (grant.revoked ? "revoked" : "deadline " + grant.manifest.deadline),
       node("p", "Commission revision " + grant.manifest.version),
-      ...attempts.filter(a => a.grant_id === grant.id).map(a => node("p",
-        "Task " + a.task_id + " · " + a.host + " · " + a.state + " · Attempt " + a.id)),
+      ...attempts.filter(a => a.grant_id === grant.id).map(a => node("div",
+        "Task " + a.task_id + " · " + a.host + " · " + a.state + " · Attempt " + a.id +
+        (a.reason ? " · " + a.reason : ""),
+        a.file_id ? files(row.id, [{...a, id: a.file_id}], true) : "")),
       details(grant.manifest)));
   }
   if (!manifest.hosts.length) {

@@ -63,6 +63,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         with home_lock(home):
             with closing(connect(home)) as db:
                 migrate(db)
+                batches.reconcile_files(db, home)
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -110,6 +111,13 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             response = JSONResponse({"detail": "Origin denied."}, status_code=403)
         else:
             request.state.private_origin = remote
+            if "Authorization" in request.headers or request.url.path == "/api/worker/pair":
+                lengths = request.headers.getlist("Content-Length")
+                if request.method == "POST" and (
+                    len(lengths) != 1 or not re.fullmatch("[0-9]{1,6}", lengths[0])
+                    or int(lengths[0]) > 210000 or "Transfer-Encoding" in request.headers
+                ):
+                    return JSONResponse({"detail": "Worker body too large or unbounded."}, status_code=413)
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -199,6 +207,15 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         with audited_read(principal, target, "batch.authorize") as db:
             db.execute("BEGIN")
             return batches.preview(db, principal, target)
+
+    @app.get("/api/compute/{target}/files/{key}")
+    def compute_file(request: Request, target: str, key: str):
+        principal = require(request, "batch.authorize", target)
+        with audited_read(principal, target, "batch.authorize") as db:
+            check(db, principal, "batch.authorize", target)
+            content, name = batches.download(db, home, target, key)
+            return Response(content, media_type="application/octet-stream", headers={
+                "X-Content-Type-Options": "nosniff", "Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.post("/api/commands")
     def command(request: Request, body: dict):

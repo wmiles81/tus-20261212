@@ -7,7 +7,10 @@ import sys
 from getpass import getpass
 from pathlib import Path
 
+import httpx
 import uvicorn
+
+from . import worker
 
 from .access import RecoveryRequired, issue_pair, set_passphrase
 from .app import HOST, PORT, create_app
@@ -30,6 +33,7 @@ def main() -> None:
     recovery.add_argument("backup", type=Path)
     importer = commands.add_parser("import-cl01", help="Import the historical CL01 review")
     importer.add_argument("--source", type=Path, required=True)
+    worker.configure(commands)
     args = parser.parse_args()
 
     try:
@@ -52,6 +56,9 @@ def main() -> None:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             parser.error("Pairing requires a local terminal.")
 
+        if args.command == "worker":
+            worker.main(args, f"http://{HOST}:{PORT}")
+            return
         if args.command == "passphrase":
             recovery = getpass("Recovery secret: ")
             phrase = getpass("New confirmation passphrase (at least 12 characters): ")
@@ -66,6 +73,10 @@ def main() -> None:
             code = issue_pair(args.home, recovery=getpass("Recovery secret: "),
                               old_host_isolated=args.old_host_isolated)
         print(f"Pairing code (valid for five minutes): {code}")
+    except httpx.HTTPStatusError as exc:
+        parser.error(f"Worker request refused ({exc.response.status_code}). Check Compute before continuing.")
+    except httpx.HTTPError:
+        parser.error("Worker contact lost. Inspect receipts before continuing.")
     except BlockingIOError:
         parser.error("This TUS home is already in use. Stop the service before offline setup.")
     except ValueError as exc:

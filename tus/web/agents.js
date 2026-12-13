@@ -61,7 +61,7 @@ async function inlineFile(panel, name, blob) {
   }
 }
 
-export function files(id, manifest) {
+export function files(id, manifest, compute = false) {
   const list = node("div");
   for (const file of manifest) {
     const result = node("div");
@@ -72,7 +72,8 @@ export function files(id, manifest) {
       const panel = node("div", "Verifying…");
       result.replaceChildren(panel);
       try {
-        const response = await request("/api/commissions/" + id + "/evidence/" + file.id);
+        const response = await request(compute ? "/api/compute/" + id + "/files/" + file.id
+          : "/api/commissions/" + id + "/evidence/" + file.id);
         const blob = await response.blob();
         if (!panel.isConnected) return;
         panel.replaceChildren(node("small", "Verified · " + file.sha256));

@@ -125,7 +125,7 @@ LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
 ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost", "delegation.set", "appointment.set"}
 SERVICE_ACTIONS = {"service.record", "service.check", "service.link"}
 COMPUTE_OWNER = {"worker.enroll", "batch.authorize"}
-WORKER_ACTIONS = {"job.claim"}
+WORKER_ACTIONS = {"job.claim", "job.start", "job.return", "job.block"}
 OWNER_ACTIONS = COMPUTE_OWNER | ADMIN | SERVICE_ACTIONS | {
     "management", "budget.set", "pitch.pass", "release.authorize", "read", "commission.create", "commission.revise",
     "dispatch.stop", "dispatch.resume", "decision.accept", "decision.return", "decision.defer", "decision.cancel",

@@ -1,6 +1,8 @@
 """Finite supervised clip trials. Only the service reads this registry."""
 
+import base64
 import hashlib
+import os
 import json
 import re
 import sqlite3
@@ -9,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import access, impact
+from . import access, evidence, impact
 from .access import Principal, access_db, check
 from .attempts import CLOSED, stop_info
 from .db import record_audit
@@ -146,7 +148,9 @@ def preview(db, principal, target):
     deadline = (impact.utc_now() + timedelta(hours=1)).isoformat()
     grants = [dict(g, manifest=json.loads(g["manifest"])) for g in db.execute(
         "SELECT * FROM compute_grant WHERE commission_id=? ORDER BY rowid DESC", (target,))]
-    attempts = [dict(a) for a in db.execute("""SELECT a.* FROM compute_attempt a JOIN compute_grant g ON g.id=a.grant_id
+    attempts = [dict(a) for a in db.execute("""SELECT a.*,o.id AS file_id,o.name,o.sha256,o.size,o.reason,o.usage FROM compute_attempt a
+                                              JOIN compute_grant g ON g.id=a.grant_id
+                                              LEFT JOIN compute_output o ON a.id=o.attempt
                                               WHERE g.commission_id=? ORDER BY a.rowid DESC""", (target,))]
     registered = [dict(m) for m in db.execute("""
         SELECT m.id,group_concat(DISTINCT d.label) AS labels FROM machine m JOIN device d ON d.machine=m.id
@@ -218,14 +222,144 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
                 deadline=grant["deadline"], status="pending")
 
 
-def apply(db, principal, command):
-    action, target = command["action"], command["target"]
+def _active(db, command):
+    target = command["target"]
     current = db.execute("SELECT version,status FROM commission WHERE id=?", (target,)).fetchone()
-    _require(current and current["version"] == command["version"] and current["status"] not in CLOSED
-             and not stop_info(db)["stop"] and not db.execute("SELECT pending FROM recovery_state").fetchone()[0]
-             and not impact.impact(db, target, impact.utc_now())["blocked"], "Compute authority unavailable.")
+    return (current and current["version"] == command["version"] and current["status"] not in CLOSED
+            and not stop_info(db)["stop"] and not db.execute("SELECT pending FROM recovery_state").fetchone()[0]
+            and not impact.impact(db, target, impact.utc_now())["blocked"])
+
+
+def _assignment(db, principal, command):
+    data = command["payload"]
+    _require(data.get("host") == principal.device and isinstance(data.get("attempt"), str))
+    row = db.execute("""SELECT a.*, g.manifest,g.revoked FROM compute_attempt a
+                        JOIN compute_grant g ON g.id=a.grant_id
+                        WHERE a.id=? AND a.host=? AND g.commission_id=? AND a.reserved=1""",
+                     (data["attempt"], principal.device, command["target"])).fetchone()
+    _require(row and data.get("grant") == row["grant_id"]
+             and json.loads(row["manifest"])["version"] == command["version"])
+    return row
+
+
+def _current(db, row, now):
+    return (not row["revoked"] and now < datetime.fromisoformat(row["lease_expiry"])
+            and now < datetime.fromisoformat(json.loads(row["manifest"])["deadline"])
+            and any(h["machine"] == row["host"] and not h["reason"] for h in hosts(db)))
+
+
+def _update(db, row, state, now, *, release):
+    db.execute("UPDATE compute_host SET last_contact=? WHERE machine=?", (now.isoformat(), row["host"]))
+    db.execute("UPDATE compute_attempt SET state=?,reserved=? WHERE id=?", (state, int(not release), row["id"]))
+    return dict(status=state, attempt=row["id"], host=row["host"])
+
+
+def _start(db, principal, command):
+    row = _assignment(db, principal, command)
+    _require(row["state"] == "pending")
+    data, now = command["payload"], impact.utc_now()
+    keys = {"host", "grant", "attempt"}
+    if command["action"] == "job.block":
+        _require(set(data) == keys | {"reason"} and data["reason"] in ("input", "memory"))
+        return _update(db, row, "blocked", now, release=True)
+    _require(set(data) == keys | {"claim", "digest"} and isinstance(data["claim"], str) and _current(db, row, now))
+    receipt = db.execute("SELECT result FROM compute_receipt WHERE action='job.claim' AND request_id=?",
+                         (data["claim"],)).fetchone()
+    _require(receipt and json.loads(receipt[0])["attempt"] == row["id"]
+             and hashlib.sha256(receipt[0].encode()).hexdigest() == data["digest"])
+    db.execute("UPDATE compute_attempt SET started_at=? WHERE id=?", (now.isoformat(), row["id"]))
+    return _update(db, row, "running", now, release=False)
+
+
+def _jobs(home):
+    root = home / "jobs"
+    root.mkdir(mode=0o700, exist_ok=True)
+    _require(not root.is_symlink() and root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077,
+             "Invalid job storage.")
+    return root
+
+
+def reconcile_files(db, home):
+    """Only under exclusive startup lock. Keep uncommitted files out of review."""
+    if not (home / "jobs").exists():
+        return
+    root = _jobs(home)
+    folder = root / "evidence"
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    registered = {r[0] for r in db.execute("SELECT id FROM compute_output")}
+    for path in folder.iterdir():
+        if path.name not in registered and re.fullmatch("[0-9a-f]{32}", path.name):
+            path.rename(root / ("uncommitted-" + uuid4().hex))
+
+
+def download(db, home, target, key):
+    item = db.execute("""SELECT o.* FROM compute_output o JOIN compute_attempt a ON o.attempt=a.id
+                         JOIN compute_grant g ON g.id=a.grant_id WHERE g.commission_id=? AND o.id=?""",
+                      (target, key)).fetchone()
+    _require(item, "File unavailable.", 404)
+    try:
+        return evidence.read_preserved(_jobs(home), item), item["name"]
+    except (OSError, ValueError):
+        raise HTTPException(409, "Stored clip failed verification.") from None
+
+
+def _return(db, principal, command, home):
+    row = _assignment(db, principal, command)
+    _require(not db.execute("SELECT 1 FROM compute_output WHERE attempt=?", (row["id"],)).fetchone(),
+             "Already delivered.", 409)
+    p = command["payload"]
+    _require(row["started_at"] and set(p) == {
+        "host", "grant", "attempt", "tool", "version", "started", "finished", "usage", "checks", "file", "data"})
+    usage = p["usage"]
+    _require(isinstance(usage, dict) and set(usage) == {"cpu_ns", "memory_bytes", "paid_calls", "cost"}
+             and all(type(v) is int and 0 <= v < 2**63 for v in usage.values())
+             and usage["paid_calls"] == usage["cost"] == 0)
+    _require(isinstance(p["data"], str) and len(p["data"]) <= 4 * ((LIMITS["output_bytes"] + 2) // 3))
+    try:
+        content = base64.b64decode(p["data"], validate=True)
+        started = datetime.fromisoformat(p["started"])
+        finished = datetime.fromisoformat(p["finished"])
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Malformed clip return.") from None
+    _require(0 < len(content) <= LIMITS["output_bytes"] and started.tzinfo == finished.tzinfo == timezone.utc)
+    spec = json.loads(row["manifest"])["tasks"][row["task_id"]-1]
+    expected = dict(name=spec["destination"], size=len(content), sha256=hashlib.sha256(content).hexdigest())
+    checks = dict(source=SOURCE["sha256"], terminated=True, frames=True)
+    _require(isinstance(p["checks"], dict) and p["checks"].get("terminated") is True)
+    root = _jobs(home)
+    item, = evidence.preserve(root, {spec["destination"]: content})
+    _require(not evidence.verify_manifest(root, [item]), "Stored clip failed verification.", 409)
+    reason = None
+    if (command_digest(p["file"]) != command_digest(expected) or content != synthetic(spec["first_frame"], 24)
+            or command_digest(p["checks"]) != command_digest(checks)
+            or (p["tool"], p["version"]) != (PROFILE["tool"], PROFILE["version"])):
+        reason = "Clip, manifest or checks differ"
+    elif not (0 < usage["cpu_ns"] <= LIMITS["cpu_seconds"] * 10**9
+              and 0 < usage["memory_bytes"] <= LIMITS["memory_bytes"]):
+        reason = "Usage outside limits"
+    active = _active(db, command)
+    now = impact.utc_now()
+    if not (active and row["state"] == "running" and _current(db, row, now)
+            and datetime.fromisoformat(row["started_at"]) <= started <= finished <= now):
+        reason = "Late, interrupted or unauthorized"
+    db.execute("""INSERT INTO compute_output(attempt,request_id,id,name,size,sha256,usage,reason)
+                  VALUES (?,?,?,?,?,?,?,?)""", (row["id"], command["request_id"], item["id"], item["name"],
+                                                item["size"], item["sha256"], json.dumps(usage), reason))
+    state = "held" if reason else "awaiting review"
+    return dict(_update(db, row, state, now, release=not reason), file=item, reason=reason)
+
+
+def apply(db, principal, command, home):
+    action = command["action"]
+    if action == "job.return":
+        return _return(db, principal, command, home)
+    _require(_active(db, command), "Compute authority unavailable.")
     if action == "worker.enroll":
         return dict(status="pairing", code=enroll(db, principal, command))
     if action == "batch.authorize":
         return dict(status=authorize(db, principal, command))
+    if action in ("job.start", "job.block"):
+        return _start(db, principal, command)
+    _require(action == "job.claim")
     return claim(db, principal, command)

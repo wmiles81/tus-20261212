@@ -222,6 +222,15 @@ MIGRATIONS = (
         )""",
         "CREATE UNIQUE INDEX compute_slot ON compute_attempt(host) WHERE reserved=1",
     ),
+    (
+        "ALTER TABLE compute_attempt ADD COLUMN started_at TEXT",
+        """CREATE TABLE compute_output (
+            attempt TEXT PRIMARY KEY REFERENCES compute_attempt(id),
+            request_id TEXT UNIQUE NOT NULL REFERENCES compute_receipt(request_id) DEFERRABLE INITIALLY DEFERRED,
+            id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+            usage TEXT NOT NULL, reason TEXT
+        )""",
+    ),
 )
 
 
