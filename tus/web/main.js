@@ -1,0 +1,303 @@
+const $ = selector => document.querySelector(selector);
+const workspace = $("#workspace");
+const pair = $("#pair");
+const error = $("#error");
+let session;
+let generation = 0;
+
+async function request(path, options = {}) {
+  const url = new URL(path, location.href);
+  if (url.origin !== location.origin) throw new Error("Local requests only");
+  const headers = new Headers(options.headers);
+  const method = (options.method || "GET").toUpperCase();
+  if (session && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    headers.set("X-TUS-CSRF", session.csrf);
+  }
+  const response = await fetch(url, {
+    ...options, headers, credentials: "same-origin", mode: "same-origin",
+    signal: options.signal || AbortSignal.timeout(10000),
+  });
+  if (response.status === 401) showPair();
+  if (!response.ok) throw Object.assign(new Error("Request failed"), {status: response.status});
+  return response;
+}
+
+export async function api(path, options = {}) {
+  return (await request(path, options)).json();
+}
+
+function showPair() {
+  generation++;
+  session = null;
+  workspace.replaceChildren();
+  $("#session").hidden = error.hidden = true;
+  pair.hidden = false;
+  document.title = "Pair browser · TUS";
+  $("#code").focus();
+}
+
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("form button");
+  button.disabled = true;
+  $("#pair-error").textContent = "";
+  const code = $("#code").value.trim();
+  $("#code").value = "";
+  try {
+    await api("/api/pair", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code}),
+    });
+    await load();
+  } catch (failure) {
+    if (failure.status) {
+      $("#pair-error").textContent = "Invalid or expired code. Check the code or issue a new one.";
+      $("#code").focus();
+    } else disconnected();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function node(tag, ...children) {
+  const element = document.createElement(tag);
+  element.append(...children);
+  return element;
+}
+
+function link(target, label, className = "") {
+  const a = node("a", label);
+  a.href = "#" + target;
+  a.className = className;
+  return a;
+}
+
+function preview(asset, label) {
+  const figure = node("figure", node("figcaption", label));
+  if (!asset?.url) {
+    figure.append(node("p", asset?.status || "Unavailable"));
+    return figure;
+  }
+  const media = node(asset.kind);
+  media.controls = true;
+  media.preload = asset.id.startsWith("07") ? "auto" : "none";
+  media.setAttribute("aria-label", label);
+  media.setAttribute("playsinline", "");
+  media.addEventListener("error", () => {
+    media.replaceWith(node("p", "Playback unavailable. Check the original on this Mac."));
+  });
+  media.src = asset.url;
+  figure.prepend(media);
+  return figure;
+}
+
+function feature(record, assets, review) {
+  const section = $("#feature").content.firstElementChild.cloneNode(true);
+  const select = name => section.querySelector(name);
+  select("h1").textContent = record.title;
+  select(".edition").textContent = record.id + "  /  Performance " + record.revision + "  /  " + record.status;
+  const recommendation = record.recommendations[0];
+  select(".recommendation").textContent = recommendation
+    ? recommendation.name + " recommends " + recommendation.variant
+    : "Producer recommendation unavailable";
+  if (recommendation && recommendation.status !== "verified") {
+    select(".recommendation").append(node("small", "Historical recommendation · " + recommendation.status));
+  }
+  select(".guidance").textContent = recommendation
+    ? "Compare Cast 1 A with Cast 1 B for Claire’s reaction, then with Cast 2 A for the voices."
+    : "Verify the v4 project and producer’s review on the original Mac.";
+  if (!review) select(".primary").append(link("CL01", "Open review  →", "action"));
+  else if (record.evidence.length) select(".primary").append(link("evidence", "Inspect evidence  ↓", "action"));
+  if (assets["07A"]?.url || assets["07B"]?.url) {
+    select(".pictures").append(preview(assets["07A"], "07A · Reaction A"), preview(assets["07B"], "07B · Reaction B"));
+  } else {
+    select(".plates").replaceChildren(node("h2", "Reaction clips unavailable"),
+      node("p", "07A · " + (assets["07A"]?.status || "unverified") +
+        "   /   07B · " + (assets["07B"]?.status || "unverified")));
+  }
+  return section;
+}
+
+function gaps(record) {
+  const section = node("section", node("h2", "Evidence to check"));
+  section.className = "gaps";
+  for (const status of ["changed", "missing", "unverified"]) {
+    if (record[status].length) section.append(node("p", node("strong", status + " · "), record[status].join(", ")));
+  }
+  section.append(node("p", "Only v4 is in scope. Restore the originals on this Mac and repeat the offline import."));
+  return section;
+}
+
+function group(title, ...items) {
+  return node("details", node("summary", title), node("div", ...items));
+}
+
+function mediaGroup(title, assets) {
+  const grid = node("div", ...assets.map(item => preview(item, item.id)));
+  grid.className = "grid";
+  return group(title, grid);
+}
+
+function report(credit, asset) {
+  const title = credit.name + " · " + credit.role + " · " + credit.status;
+  const text = node("pre");
+  const detail = group(title, text);
+  detail.dataset.credit = credit.evidence_id;
+  detail.addEventListener("toggle", async () => {
+    if (!detail.open) {
+      text.textContent = "";
+      return;
+    }
+    if (!asset?.url) {
+      text.textContent = "Report unavailable.";
+      return;
+    }
+    text.textContent = "Checking report…";
+    try {
+      const contents = await (await request(asset.url)).text();
+      if (detail.open) text.textContent = contents;
+    } catch {
+      text.textContent = "Report unavailable. Refresh the review to check the source.";
+    }
+  });
+  return detail;
+}
+
+async function continuity(asset, text) {
+  try {
+    const contents = await (await request(asset.url)).text();
+    const finding = contents.split("\n").find(line => line.startsWith("**Neither v4 cut"));
+    if (finding) text.textContent = finding.replaceAll("**", "");
+  } catch {
+    // Leave the unverified label if the original changed after the page loaded.
+  }
+}
+
+function evidence(record, assets) {
+  const section = node("section", node("h2", "Review evidence"));
+  section.id = "evidence";
+  section.tabIndex = -1;
+  const film = record.filmcraft;
+  section.append(node("h3", "FilmCraft · " + film.status), node("p", film.instructions));
+  if (record.active_sequence != null) {
+    section.append(node("p", "Saved sequence " + record.active_sequence + " · " + record.variants[record.active_sequence]));
+  }
+  for (const id of ["38", "13", "138"]) {
+    if (record.variants[id]) {
+      section.append(node("p", node("strong", record.variants[id]), " · Sequence " + id + " · " + record.variant_status[id]));
+    }
+  }
+  section.append(node("p", "For full dialogue playback, use » beside the sequence name in FilmCraft. Press Home, then Space. The saved sequence leaves the Owner choice open."));
+  const della = assets["Della-Continuity"];
+  const finding = node("p", "Continuity finding unverified. Check Della’s report below.");
+  section.append(node("h3", "Della Roy · Second-cup review"), finding);
+  if (della?.url && record.credits.some(c => c.evidence_id === della.id && c.status === "verified")) {
+    continuity(della, finding);
+  }
+  const media = record.evidence;
+  section.append(
+    mediaGroup("Opening shots · 01–06", media.filter(item => /^0[1-6]$/.test(item.id))),
+    mediaGroup("Voice auditions · Cast 1 and Cast 2", media.filter(item => item.kind === "audio")),
+    mediaGroup("LTX camera takes · Source footage only", media.filter(item => item.provenance === "LTX camera take")),
+    node("h2", "Resident reports"),
+    node("p", "Historical credits · Live activity unknown"),
+  );
+  for (const credit of record.credits) section.append(report(credit, assets[credit.evidence_id]));
+  section.append(node("h3", "Operator work"));
+  for (const operator of record.operator_work) {
+    section.append(node("p", operator.name + " · " + operator.work + " (" + operator.status + ")"));
+  }
+  if (!record.operator_work.length) section.append(node("p", "Operator credit unavailable."));
+  return section;
+}
+
+const route = [
+  ["desk", "Executive Desk", ""],
+  ["last-light", "Last Light", "Trailer studio"],
+  ["lamp-house", "Lamp House", "Last Light’s trailer production workplace"],
+  ["perry-nance", "Perry Nance", "Producer · Claire and Lucy"],
+  ["CL01", "CL01", "Historical review"],
+];
+
+function render(record, discovery) {
+  const target = location.hash === "#evidence" ? "#CL01" : location.hash;
+  const index = Math.max(0, route.findIndex(([id]) => "#" + id === target));
+  const nav = node("nav");
+  nav.setAttribute("aria-label", "Workplace");
+  for (const [id, label] of route.slice(0, index + 1)) {
+    const a = link(id, label);
+    if (id === route[index][0]) a.setAttribute("aria-current", "page");
+    nav.append(a);
+  }
+  document.title = route[index][1] + " · TUS";
+  workspace.replaceChildren(nav);
+  const review = index === route.length - 1;
+  if (!index) nav.append(link("last-light", "Last Light"));
+  if (!index || review) {
+    const assets = Object.fromEntries(record.evidence.map(item => [item.id, item]));
+    workspace.append(feature(record, assets, review));
+    if (record.missing.length || record.changed.length || record.unverified.length) workspace.append(gaps(record));
+    if (review && record.evidence.length) workspace.append(evidence(record, assets));
+    else if (!review) {
+      workspace.append(node("section", node("h2", "Workplace"), "Last Light · Lamp House · Live activity unknown"),
+        node("section", node("h2", "Discovery"), node("p", "KDSPY " +
+          (discovery.kdspy === "observed" ? "listed in Chrome" : "unverified") + " · Live Amazon query " + discovery.query)));
+    }
+  } else {
+    const [id, label] = route[index + 1];
+    workspace.append(node("section", node("h1", route[index][1]), node("p", route[index][2]),
+      link(id, label, "action"), "  " + (label === "CL01" ? record.title : "")));
+  }
+  if (location.hash === "#evidence" && $("#evidence")) {
+    $("#evidence").focus();
+    $("#evidence").scrollIntoView();
+  } else {
+    $("#content").focus();
+    window.scrollTo(0, 0);
+  }
+}
+
+function disconnected() {
+  $("#connection").textContent = "Disconnected";
+  error.hidden = false;
+}
+
+async function load() {
+  const current = ++generation;
+  try {
+    const principal = await api("/api/session");
+    if (current !== generation) return;
+    session = principal;
+    pair.hidden = true;
+    const desk = await api("/api/desk");
+    const record = await api("/api/commissions/CL01");
+    if (current !== generation) return;
+    $("#limits").textContent = session.role + " · This Mac · Read-only";
+    $("#verified").textContent = "Last verified " + new Date().toLocaleString();
+    $("#connection").textContent = "Connected";
+    $("#session").hidden = false;
+    error.hidden = true;
+    render(record, desk.discovery);
+  } catch {
+    if (current === generation) disconnected();
+  }
+}
+
+$("#error button").onclick = load;
+$(".skip").onclick = event => {
+  event.preventDefault();
+  $("#content").focus();
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#evidence" && $("#evidence")) $("#evidence").focus();
+  else load();
+});
+window.addEventListener("offline", disconnected);
+setInterval(async () => {
+  if (!session || !error.hidden || document.hidden) return;
+  try {
+    await api("/api/session");
+  } catch (failure) {
+    if (failure.status !== 401) disconnected();
+  }
+}, 15000);
+load();

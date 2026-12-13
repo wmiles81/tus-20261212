@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Executive Desk · TUS</title>
+  <link rel="stylesheet" href="/desk.css">
+  <script type="module" src="/main.js"></script>
+</head>
+<body>
+  <a href="#content" class="skip">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a href="#desk" class="brand"><span>TUS</span> Executive Desk</a>
+      <div id="session" hidden>
+        <span id="limits"></span>
+        <span id="connection" role="status"></span>
+        <span id="verified"></span>
+      </div>
+    </div>
+  </header>
+  <div id="error" role="alert" hidden>Connection lost. Visible records may be out of date. <button>Retry</button></div>
+  <main id="content" class="wrap" tabindex="-1">
+    <noscript>Enable JavaScript to pair this browser.</noscript>
+    <section id="pair" hidden>
+      <div class="cover">
+        <svg viewBox="0 0 300 230" aria-hidden="true">
+          <circle cx="151" cy="106" r="88" fill="#f3bb77"/>
+          <path d="M0 150 66 115 178 158 227 128 300 161V230H0" fill="#b6472d"/>
+          <path d="M0 184 180 135 300 165V230H0" fill="#337b75"/>
+          <path d="M0 174 194 195 300 149V230H0" fill="#152929"/>
+          <path d="M127 148V82L150 62 173 82V148Z" fill="#152929"/>
+          <path d="M141 88H159V109H141Z" fill="#fff4d9"/>
+        </svg>
+        <p class="eyebrow">The Creative County</p>
+      </div>
+      <form autocomplete="off">
+        <p class="eyebrow">Private access · This Mac</p>
+        <h1>Pair this browser</h1>
+        <p>Use the one-time code from the local terminal. It expires in five minutes. Keep your recovery secret offline.</p>
+        <label for="code">Pairing code</label>
+        <input id="code" type="password" autocomplete="off" spellcheck="false" required>
+        <p role="alert" id="pair-error"></p>
+        <button class="action">Open Executive Desk <span>→</span></button>
+        <p class="muted">Pairing replaces the previous browser. Owner access is read-only on this device.</p>
+      </form>
+    </section>
+    <div id="workspace"></div>
+  </main>
+  <template id="feature">
+    <section class="feature">
+      <div>
+        <p class="eyebrow">Last Light · Trailer review</p>
+        <h1></h1>
+        <p class="edition"></p>
+        <p class="decision">Owner selection open</p>
+        <h2 class="recommendation"></h2>
+        <p class="guidance"></p>
+        <div class="primary"></div>
+      </div>
+      <section class="plates" aria-label="Reaction comparison">
+        <div class="pictures"></div>
+        <p>Claire’s reaction · Silent source clips</p>
+      </section>
+    </section>
+  </template>
+</body>
+</html>

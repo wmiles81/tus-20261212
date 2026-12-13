@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from playwright.sync_api import Page
 
 
 @pytest.fixture
@@ -79,3 +80,57 @@ def owner(tmp_path, source, monkeypatch):
             "/api/pair", json={"code": code}, headers={"Origin": origin},
         ).status_code == 200
         yield client
+
+
+@pytest.fixture
+def desk_page(page: Page, tmp_path, source, monkeypatch):
+    """Pair a real browser against a private, pre-imported loopback server."""
+    import socket
+    import threading
+    import time
+    from io import StringIO
+    from types import SimpleNamespace
+
+    import uvicorn
+    from playwright.sync_api import expect
+
+    from tus import access
+    from tus.app import HOST, create_app
+    from tus.cl01 import import_cl01
+
+    (source / "Perry-Performance-Review_v1.md").write_text(
+        "Synthetic review by `/root/perry_nance`\nStart with Cast 1, A.\n"
+    )
+    home = tmp_path / "desk"
+    import_cl01(home, source)
+    with monkeypatch.context() as patch:
+        terminal = StringIO()
+        patch.setattr(terminal, "isatty", lambda: True)
+        patch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
+        code = access.issue_pair(home)
+
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            create_app(home, port=port), proxy_headers=False, access_log=False, log_level="error",
+        ))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                assert thread.is_alive() and time.monotonic() < deadline
+                time.sleep(0.01)
+            page.goto(f"http://{HOST}:{port}/")
+            field = page.get_by_label("Pairing code")
+            expect(field).to_be_visible()
+            field.focus()
+            page.keyboard.insert_text(code)
+            page.keyboard.press("Enter")
+            expect(page.get_by_role("link", name="Last Light", exact=True)).to_be_visible()
+            yield page
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()

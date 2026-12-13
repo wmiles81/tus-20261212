@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -83,6 +83,26 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     async def invalid_request(request: Request, exc: RequestValidationError):
         await run_in_threadpool(denied, "http-validation", "local-service")
         return JSONResponse({"detail": "Request is invalid."}, status_code=422)
+
+    web = Path(__file__).with_name("web")
+
+    @app.get("/")
+    def index():
+        return FileResponse(web / "index.html", headers={
+            "Content-Security-Policy": (
+                "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                "frame-ancestors 'none'; form-action 'none'"
+            ),
+            "Referrer-Policy": "no-referrer",
+        })
+
+    @app.get("/main.js")
+    def script():
+        return FileResponse(web / "main.js", media_type="text/javascript")
+
+    @app.get("/desk.css")
+    def stylesheet():
+        return FileResponse(web / "desk.css", media_type="text/css")
 
     @app.post("/api/pair")
     def pair(body: PairBody, response: Response):
