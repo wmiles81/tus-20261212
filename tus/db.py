@@ -44,6 +44,36 @@ MIGRATIONS = (
             outcome TEXT NOT NULL CHECK (outcome IN ('granted', 'denied'))
         )""",
     ),
+    (
+        """CREATE TABLE cl01_revision (
+            source_id TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            snapshot TEXT NOT NULL,
+            PRIMARY KEY (source_id, revision)
+        )""",
+        """CREATE TABLE cl01_asset (
+            source_id TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            asset_id TEXT NOT NULL,
+            source TEXT NOT NULL,
+            logical_path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            provenance TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            PRIMARY KEY (source_id, revision, asset_id),
+            FOREIGN KEY (source_id, revision) REFERENCES cl01_revision(source_id, revision)
+        )""",
+        """CREATE TABLE cl01_worker (
+            source_id TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            credit_id TEXT NOT NULL,
+            worker_path TEXT NOT NULL,
+            PRIMARY KEY (source_id, revision, credit_id),
+            FOREIGN KEY (source_id, revision) REFERENCES cl01_revision(source_id, revision)
+        )""",
+    ),
 )
 
 

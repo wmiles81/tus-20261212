@@ -9,6 +9,7 @@ import uvicorn
 
 from .access import RecoveryRequired, issue_pair
 from .app import HOST, PORT, create_app
+from .cl01 import import_cl01
 from .db import DEFAULT_HOME
 
 
@@ -18,9 +19,14 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pair", help="Issue a one-time pairing code at a local terminal")
     commands.add_parser("serve", help="Run the private loopback service")
+    importer = commands.add_parser("import-cl01", help="Import the historical CL01 review")
+    importer.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
 
     try:
+        if args.command == "import-cl01":
+            print(import_cl01(args.home, args.source))
+            return
         if args.command == "serve":
             uvicorn.run(
                 create_app(args.home), host=HOST, port=PORT,
@@ -39,6 +45,8 @@ def main() -> None:
         parser.error("This TUS home is already in use. Stop the service before offline setup.")
     except ValueError as exc:
         parser.error(str(exc))
+    except OSError:
+        parser.error("Could not access the local TUS home or commission evidence.")
 
 
 if __name__ == "__main__":

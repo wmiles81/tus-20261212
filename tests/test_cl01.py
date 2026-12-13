@@ -1,0 +1,92 @@
+import json
+from contextlib import closing
+
+import pytest
+
+from tus.cl01 import evidence_metadata, import_cl01, read_cl01
+from tus.db import connect
+
+
+def test_restart(tmp_path, source):
+    assert import_cl01(tmp_path, source) == "created"
+    assert import_cl01(tmp_path, source) == "unchanged"
+    row = read_cl01(tmp_path)
+    assert (row["version"], len(row["credits"]), row["decision"]) == (1, 6, None)
+    assert row["variants"] == {"38": "Cast 1 A", "138": "Cast 2 A", "13": "Cast 1 B"}
+    assert row["active_sequence"] == 38
+    assert len(row["evidence"]) == 30
+    assert str(source) not in json.dumps(row)
+    with closing(connect(tmp_path)) as db:
+        assert db.execute("SELECT count(*) FROM cl01_revision").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 2
+
+
+def test_no_v4(tmp_path, source):
+    next(source.glob("*Performance_v4.fcproj")).unlink()
+    assert import_cl01(tmp_path, source) == "incomplete"
+    row = read_cl01(tmp_path)
+    assert "project" in row["missing"] and row["variants"] == {}
+    assert row["active_sequence"] is None
+    assert "07A" in row["missing"]
+    assert evidence_metadata(tmp_path, "Claire-01")["sha256"]
+    assert evidence_metadata(tmp_path, "Roz-Extract")["sha256"]
+
+
+def test_evidence_escape(tmp_path, source):
+    project = next(source.glob("*Performance_v4.fcproj"))
+    data = json.loads(project.read_text())
+    media = data["project"]["items"]["107"]["kind"]["Media"]["media"]["File"]
+    media["path"] = "Performance-Media_v4/../../private.mp4"
+    project.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        import_cl01(tmp_path, source)
+
+
+def test_fill_and_preserve_prior_hash(tmp_path, source):
+    plate = source / "Performance-Media_v4/07A.mp4"
+    content = plate.read_bytes()
+    plate.unlink()
+    assert import_cl01(tmp_path, source) == "incomplete"
+    assert "07A" in read_cl01(tmp_path)["missing"]
+    plate.write_bytes(content)
+    assert import_cl01(tmp_path, source) == "updated"
+    prior = evidence_metadata(tmp_path, "07A")
+    plate.write_bytes(b"replacement")
+    assert import_cl01(tmp_path, source) == "discrepancy"
+    assert read_cl01(tmp_path)["changed"] == ["07A"]
+    assert evidence_metadata(tmp_path, "07A") == prior
+
+
+def test_reject_symlink(tmp_path, source):
+    plate = source / "Performance-Media_v4/07A.mp4"
+    plate.unlink()
+    plate.symlink_to(source / "Performance-Media_v4/07B.mp4")
+    with pytest.raises(ValueError):
+        import_cl01(tmp_path, source)
+
+
+def test_absolute_suffix_and_unique_cast_ids(tmp_path, source):
+    project = next(source.glob("*Performance_v4.fcproj"))
+    data = json.loads(project.read_text())
+    for item in data["project"]["items"].values():
+        if "Media" in item["kind"]:
+            file = item["kind"]["Media"]["media"]["File"]
+            file["path"] = "/synthetic-detached-mount/" + file["path"]
+    project.write_text(json.dumps(data))
+    assert import_cl01(tmp_path, source) == "created"
+    cast_one = evidence_metadata(tmp_path, "Cast1-L01")
+    cast_two = evidence_metadata(tmp_path, "Cast2-L01")
+    assert cast_one["logical_path"] != cast_two["logical_path"]
+
+
+def test_wrong_sequence_identity_rolls_back(tmp_path, source):
+    project = next(source.glob("*Performance_v4.fcproj"))
+    data = json.loads(project.read_text())
+    data["project"]["items"]["38"]["name"] = data["project"]["items"]["138"]["name"]
+    project.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        import_cl01(tmp_path, source)
+    assert read_cl01(tmp_path)["status"] == "unimported"
+    assert evidence_metadata(tmp_path, "project") is None
+    with closing(connect(tmp_path)) as db:
+        assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 0
