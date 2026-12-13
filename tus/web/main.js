@@ -40,6 +40,7 @@ export async function api(path, options = {}) {
 
 function showPair() {
   generation++;
+  permission = null;
   session = null;
   clearPreviews();
   workspace.replaceChildren();
@@ -305,13 +306,26 @@ export function announce(...items) {
   notice.focus();
 }
 
+let permission;
+export function watchDispatch(panel, check, warn) {
+  if (session?.role === "operator" && panel.isConnected) permission = {check, warn, stale: false};
+}
+
+function holdDispatch(reason) {
+  if (!permission) return;
+  permission.stale = true;
+  permission.warn(reason);
+  lockCommands();
+}
+
 function lockCommands() {
   for (const button of workspace.querySelectorAll("button[data-command]")) {
-    button.disabled = sending || !error.hidden || !navigator.onLine;
+    button.disabled = sending || !error.hidden || !navigator.onLine || Boolean(permission?.stale);
   }
 }
 
 function disconnected() {
+  holdDispatch("Connection lost.");
   $("#connection").textContent = "Disconnected";
   error.hidden = false;
   workspace.querySelector("dialog[open]")?.close();
@@ -324,7 +338,9 @@ export function post(path, body) {
 
 // Keep only the lookup key across reloads. A reconnect never sends a command.
 const pendingKey = () => "tus-receipt-" + session.device;
+let created;
 function recorded(row) {
+  if (row.action === "commission.create") created = row.target;
   return [row.target, row.action, row.status, "v" + row.version, "Receipt " + row.request_id].join(" · ");
 }
 
@@ -343,7 +359,7 @@ async function reconcile() {
 }
 
 export async function command(row, action, payload, files = []) {
-  if (sending || !session || !error.hidden || !navigator.onLine) return;
+  if (sending || !session || !error.hidden || !navigator.onLine || permission?.stale) return;
   const key = pendingKey();
   const request_id = crypto.randomUUID();
   sending = true;
@@ -357,6 +373,7 @@ export async function command(row, action, payload, files = []) {
       payload.evidence.push(stored.id);
     }
     if (!navigator.onLine || !error.hidden) return disconnected();
+    if (permission?.stale) return;
     sessionStorage.setItem(key, request_id);
     const result = await post("/api/commands",
       {request_id, action, payload, target: row.id, version: row.version});
@@ -382,12 +399,14 @@ export async function command(row, action, payload, files = []) {
     if (!message) lockCommands();
   }
   sessionStorage.removeItem(key);
+  if (action === "commission.create" && !created) return load();
   if (location.hash === "#" + row.id) await load();
   else location.hash = row.id;
 }
 
 async function load() {
   const current = ++generation;
+  permission = null;
   try {
     const principal = await api("/api/session");
     if (current !== generation) return;
@@ -408,7 +427,8 @@ async function load() {
       clearPreviews();
       workspace.replaceChildren();
     }
-    await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical);
+    await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical, created);
+    created = null;
     if (current !== generation) return;
     $("#limits").textContent = session.role + " · This Mac " + session.device.slice(0, 6) +
       (owner ? " · Management · CL01 read-only" : " · Assigned work only");
@@ -446,14 +466,23 @@ window.addEventListener("offline", disconnected);
 window.addEventListener("online", () => {
   if (session && sessionStorage.getItem(pendingKey()) && !sending) load();
 });
-setInterval(async () => {
+let beat = 0;
+async function heartbeat() {
   if (!session || !error.hidden || document.hidden) return;
+  const current = generation, token = ++beat;
+  const watching = permission;
   try {
-    await api("/api/session");
+    if (watching) {
+      const reason = await watching.check();
+      if (current === generation && token === beat && reason) holdDispatch(reason);
+    } else await api("/api/session");
   } catch (failure) {
-    if (failure.status !== 401) disconnected();
+    if (current === generation && token === beat && failure.status !== 401) disconnected();
   }
-}, 15000);
+}
+setInterval(heartbeat, 15000);
+window.addEventListener("focus", heartbeat);
+document.addEventListener("visibilitychange", heartbeat);
 load();
 
 export function styled(tag, className, ...children) {

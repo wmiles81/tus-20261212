@@ -18,7 +18,15 @@ python3 -m venv "$HOME/.venvs/tus"
 bash clients/mac/package.sh
 ```
 
-**If you already have a working Owner session**, use **Access** from that Desk. Issue an Owner code with a distinct device name and the confirmation passphrase. Enter the code in the new client within five minutes. Skip terminal pairing. Terminal recovery replaces existing sessions.
+**Upgrading from milestone 1 with a paired Owner** · If you have never set an Owner confirmation passphrase, stop the service and use a private terminal. Run these commands one at a time. Supply the offline recovery secret at the prompt and choose a distinct 12–512 character passphrase. Existing sessions remain paired. Skip `pair`.
+
+```sh
+bash clients/mac/package.sh stop
+~/.venvs/tus/bin/python -m tus passphrase
+bash clients/mac/package.sh start
+```
+
+**If you already have a working Owner session and confirmation passphrase**, use **Access** from that Desk. Issue an Owner code with a distinct device name and the confirmation passphrase. Enter the code in the new client within five minutes. Skip terminal pairing. Terminal recovery replaces existing sessions.
 
 **For a new Owner only**, keep the service stopped and use a private terminal without recording. Run the commands one at a time.
 
@@ -50,9 +58,9 @@ To remove the client, quit and move `~/Applications/TUS.app` to Trash. To update
 
 Use **New commission** to write the project and question, check all four assignments and issue the zero-cost brief. Open **Agents** for the lead and specialists. Expand a worker for the actual path, attempt, latest evidence and revision. A queued task waits for an operator. The Desk never starts a Codex session. An expired check-in leaves the current state unknown.
 
-In the scoped profile use **Operator log**. Record intent, verify the receipt and check for a stop before dispatch. Record actual dispatch, acknowledgment, return, receipt and review with original evidence, timing, risks, dissent and gaps. Keep one item per line. Review the four specialist returns before the lead recommendation. For a stop, interrupt external work manually and document termination. Retain late returns separately.
+In the scoped profile use **Operator log**. Record intent, verify the receipt and refresh immediately before launching in Codex. The open commission checks for changes on focus and every 15 seconds while visible. A change can occur between checks. If launch is blocked, copy unsent notes before refreshing to see the latest log. If the lead leaves, reconcile unfinished specialists before a replacement starts. Record actual dispatch, acknowledgment, return, receipt and review with original evidence, timing, risks, dissent and gaps. Keep one item per line. Review the four specialist returns before the lead recommendation. For a stop, interrupt external work manually and document termination. Retain late returns separately.
 
-Read the exact candidate, variant and linked evidence. Use the browser for binary downloads. **Send back** requests a focused revision. Preserve earlier versions. Confirm the current selection and passphrase for a verdict. If the page loses contact, leave it open and retry the receipt lookup. Check history before any new submission. Nothing queues offline. Approval records a decision only. CL01 stays historical.
+Read the exact candidate, variant and linked evidence. Use the browser for binary downloads. **Send back** requests a focused revision. Preserve earlier versions. In a paired Owner session, acknowledge each advisory and confirm the selected revision, variant and purpose. A verdict uses the authenticated session. The confirmation passphrase is for issuing pairing codes in **Access**. If the page loses contact, leave it open and retry the receipt lookup. Check history before any new submission. Nothing queues offline. Approval records a decision only. CL01 stays historical.
 
 ## Backup and isolated recovery
 
@@ -70,6 +78,24 @@ For recovery, first isolate the original host and any external workers. Never ac
 fresh="$HOME/Library/Application Support/TUS"
 ~/.venvs/tus/bin/python -m tus --home "$fresh" restore "/Volumes/Encrypted/TUS-backup-01"
 ```
+
+For a drill, use this alternative on the stopped Mac. Use a private, unsynced temporary location. Create only the parent so the destination is absent. Stop if any command fails. Use an isolated browser profile so pairing cannot replace your regular browser credentials.
+
+```sh
+drill=$(mktemp -d "${TMPDIR:-/tmp}/tus-drill.XXXXXXXX")
+fresh="${drill:?}/registry"
+~/.venvs/tus/bin/python -m tus --home "$fresh" restore "/Volumes/Encrypted/TUS-backup-01"
+```
+
+Inspect the report before proceeding. For a drill requiring login, use the backup’s recovery secret at the first prompt and the newly rotated drill secret for the second command. Keep the original secret for the live registry. Run each command separately.
+
+```sh
+~/.venvs/tus/bin/python -m tus --home "$fresh" pair
+~/.venvs/tus/bin/python -m tus --home "$fresh" passphrase
+~/.venvs/tus/bin/python -m tus --home "$fresh" serve
+```
+
+Stop the drill with Control-C before restarting normal service. Protect the drill copy as private data.
 
 Read the report for missing, changed or unverified sources, dependent work, interrupted assignments and dispatch blocks. Recheck originals. For replacement, run `pair` using the original recovery secret, retain the rotated secret, set a fresh passphrase with it, start and pair again. Use the same explicit `--home` before each CLI command for a drill, including foreground `serve`. Login startup always uses the default home. Old sessions and grants remain invalid. Enroll a new scoped operator, reconcile interrupted attempts with termination evidence and have the Owner confirm **Resume dispatch** before fresh intents.
 

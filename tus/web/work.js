@@ -1,4 +1,4 @@
-import {api, post, command, link, node, styled, group, session, workspace, field, form, button} from "./main.js";
+import {api, watchDispatch, post, command, link, node, styled, group, session, workspace, field, form, button} from "./main.js";
 import {showAgents, agentsButton, names, files, describe, timestamp} from "./agents.js";
 import {exchange} from "./operator.js";
 
@@ -56,7 +56,11 @@ function intake(row) {
     node("p", "Required checks · " + (b?.required_checks || ["sources", "forecast"]).join(", ") +
       ". The operator dispatches each worker manually."));
   if (!b) {
-    if (draft?.device === session.device && draft.id === row.id) {
+    if (draft?.device === session.device) {
+      if (draft.id !== row.id) {
+        editor.prepend(styled("p", "warning", draft.id + " was taken. Review this draft and issue it again under " + row.id + "."));
+        draft.id = row.id;
+      }
       for (const [name, value] of draft.values) editor.elements[name].value = value;
       editor.elements.inventory.checked = draft.values.has("inventory");
     }
@@ -145,10 +149,12 @@ export async function openCommission(id) {
     ...row.tasks.map(t => node("p", node("strong", names[t.id]), " · " + t.deliverable)));
   if (owner() && !closed(row)) brief.append(group("Revise entire brief", intake(row)));
   const latest = row.history.at(-1);
+  const dispatch = node("p", node("strong", next[row.status] || "Operator follow-up"), " · " +
+    (row.stop || (closed(row) || waiting.length ? "Dispatch unavailable" : "Dispatch enabled")) +
+    " · " + waiting.length + " outstanding stop acknowledgments here");
   panel.append(node("section", eyebrow(id + " / v" + row.version + " · " + row.status),
     node("h1", row.title), node("p", b.purpose), control, node("small", "Latest · " + latest.action + " · " + timestamp(latest.at)),
-    node("p", node("strong", next[row.status] || "Operator follow-up"), " · " + (row.stop || "Dispatch enabled") +
-      " · " + waiting.length + " outstanding stop acknowledgments here"),
+    dispatch,
     ...waiting.map(a => node("strong", names[a.task] + " / " + a.number + " ")), brief));
   const decision = row.decisions.at(-1);
   const latestBrief = row.history.findLast(event => event.action.startsWith("commission."));
@@ -156,8 +162,23 @@ export async function openCommission(id) {
     panel.append(node("p", node("strong", "Requested change · "), decision.payload.change));
   }
   if (row.candidate) panel.append(node("section", eyebrow("Reviewed recommendation"), submission(id, row.candidate, row.attempts)));
-  if (!owner()) panel.append(exchange(row, closed(row)));
-  else if (!closed(row)) panel.append(decisions(row));
+  if (!owner()) {
+    const log = exchange(row, closed(row));
+    panel.append(log);
+    watchDispatch(panel, async () => {
+      const fresh = await api("/api/commissions/" + id);
+      if (fresh.version !== row.version || fresh.stop_id !== row.stop_id ||
+          fresh.attempts.some(a => a.needs_interruption && !waiting.some(w => w.id === a.id))) {
+        const stops = fresh.attempts.filter(a => a.needs_interruption).map(a => names[a.task]);
+        return (fresh.stop || fresh.status) + (stops.length ? " · Interrupt manually · " + stops.join(", ") : "");
+      }
+    }, reason => {
+      dispatch.className = "warning";
+      dispatch.setAttribute("role", "alert");
+      dispatch.textContent = "Do not launch. " + reason + ". Save unsent notes before Refresh. This log is out of date.";
+      log.querySelector("p").textContent = dispatch.textContent;
+    });
+  } else if (!closed(row)) panel.append(decisions(row));
   const history = node("section", node("h2", "Decision history"));
   if (!row.decisions.length) history.append(node("p", "No decisions yet."));
   for (const item of row.decisions.slice().reverse()) {
@@ -237,7 +258,8 @@ function access(rows) {
   return node("section", node("h1", "Access"), enroll, output);
 }
 
-export async function routeWork(target, rows, historical) {
+export async function routeWork(target, rows, historical, created) {
+  if (draft && (draft.device !== session.device || created === draft.id)) draft = null;
   const nav = historical ? workspace.querySelector("nav") : node("nav", link("desk", "Executive Desk"));
   if (historical && target !== "desk") return;
   if (!historical) {
@@ -258,7 +280,6 @@ export async function routeWork(target, rows, historical) {
     return showAgents(scope?.id || null);
   }
   if (owner() && target === "county") return county(rows);
-  if (draft && (draft.device !== session.device || rows.some(row => row.id === draft.id))) draft = null;
   if (owner() && target === "new") {
     let n = 1;
     while (rows.some(r => r.id === "C" + n)) n++;

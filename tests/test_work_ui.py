@@ -183,3 +183,74 @@ def test_replacement_retires_requested_change(ready, work_page):
     expect(p.get_by_text("Requested change ·")).to_have_count(0)
     p.locator("summary").filter(has_text="decision.return").click()
     expect(p.get_by_text("Show the range", exact=True)).to_be_visible()
+
+
+def test_concurrent_intake(work_page, run, brief):
+    p = work_page
+    p.get_by_role("link", name="New commission").first.click()
+    p.get_by_label("Project name").fill("Independent proposal")
+    p.get_by_label("Owner brief").fill("Check demand")
+    p.get_by_label("Include Discovery").uncheck()
+    assert run.owner.post("/api/commands", json=dict(brief, target="C2", request_id="other")).is_success
+    button(p, "Issue brief").click()
+    expect(p.locator("#workspace")).to_contain_text("under C3")
+    expect(p.get_by_label("Project name")).to_have_value("Independent proposal")
+    expect(p.get_by_label("Owner brief")).to_have_value("Check demand")
+    expect(p.get_by_label("Include Discovery")).not_to_be_checked()
+    assert run.owner.get("/api/commissions/C3").status_code == 404
+    button(p, "Issue brief").click()
+    expect(p.locator("#notice")).to_contain_text("C3 · commission.create")
+    p.get_by_role("link", name="New commission").click()
+    expect(p.get_by_label("Owner brief")).to_have_value("")
+
+
+@pytest.mark.parametrize("action", ["dispatch.stop", "decision.cancel", "offline"])
+def test_operator_permission(work_page, run, browser, passphrase, action):
+    code = run.owner.post("/api/enroll", json={
+        "role": "operator", "device": "desk", "scope": ["C1"], "passphrase": passphrase,
+    }).json()["code"]
+    with browser.new_context() as profile:
+        op = profile.new_page()
+        op.clock.install()
+        op.goto(work_page.url)
+        op.get_by_label("Pairing code").fill(code)
+        op.get_by_label("Pairing code").press("Enter")
+        open_trial(op)
+        op.locator("summary").filter(has_text="Chief of Staff").first.click()
+        op.get_by_label("Session reference").fill("trial")
+        op.get_by_label("Next check").fill("2030-01-01T10:00")
+        button(op, "Record intent").click()
+        expect(op.locator("#notice")).to_contain_text("attempt.intent")
+        op.locator("summary").filter(has_text="Chief of Staff").first.click()
+        op.locator("summary").filter(has_text="Record dispatch").click()
+        op.get_by_label("Actual worker path").fill("/root/unsent")
+        if action == "offline":
+            op.route("**/api/commissions/C1", lambda route: route.abort())
+        else:
+            assert run.send(action).is_success
+        if action == "dispatch.stop":
+            op.clock.fast_forward(16000)
+        else:
+            op.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(op.get_by_text("Do not launch", exact=False).first).to_be_visible()
+        expect(op.get_by_text("Dispatch enabled", exact=False)).to_have_count(0)
+        expect(button(op, "Record dispatch")).to_be_disabled()
+        expect(op.get_by_label("Actual worker path")).to_have_value("/root/unsent")
+
+
+def test_operator_agents_stop(work_page, run, browser, passphrase):
+    code = run.owner.post("/api/enroll", json={
+        "role": "operator", "device": "desk", "scope": ["C1"], "passphrase": passphrase,
+    }).json()["code"]
+    run.start()
+    with browser.new_context() as profile:
+        op = profile.new_page()
+        op.goto(work_page.url)
+        op.get_by_label("Pairing code").fill(code)
+        op.get_by_label("Pairing code").press("Enter")
+        button(op, "Agents").click()
+        expect(op.get_by_text("1 deployed")).to_be_visible()
+        assert run.send("dispatch.stop").is_success
+        op.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(op.get_by_text("Do not launch", exact=False)).to_be_visible()
+        expect(op.get_by_text("Dispatch enabled", exact=False)).to_have_count(0)

@@ -1,4 +1,4 @@
-import {api, request, link, node, styled, group, workspace, button} from "./main.js";
+import {api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
 
 export const names = {
   chief: "Chief of Staff", discovery: "Discovery", "book-development": "Book Development",
@@ -88,14 +88,28 @@ export function describe(value) {
 export async function showAgents(commission) {
   const panel = node("section");
   workspace.append(panel);
-  const info = await api("/api/agents" + (commission ? "?commission=" + commission : ""));
+  const path = "/api/agents" + (commission ? "?commission=" + commission : "");
+  const info = await api(path);
   const capacity = info.capacity;
   const pending = info.attempts.filter(a => a.needs_interruption);
+  const dispatch = node("p", node("strong", info.stop || "Check the commission before launch"),
+    " · " + pending.length + " outstanding stop acknowledgments");
+  watchDispatch(panel, async () => {
+    const fresh = await api(path);
+    const count = fresh.attempts.filter(a => a.needs_interruption).length;
+    if (fresh.stop_id !== info.stop_id || count !== pending.length) {
+      return (fresh.stop || "Interruptions changed") + " · " + count + " outstanding stop acknowledgments";
+    }
+  }, reason => {
+    dispatch.className = "warning";
+    dispatch.setAttribute("role", "alert");
+    dispatch.textContent = "Do not launch. " + reason + ". Refresh for current assignments.";
+  });
   panel.append(styled("p", "eyebrow", commission || "All commissions in scope"), node("h1", "Agents"),
     styled("div", "metrics", node("strong", info.count + " deployed"), node("strong", info.queued.length + " queued"),
       node("strong", "Capacity · " + (capacity.available ?? "unknown"))),
     node("p", capacity.source + " · Editors held · " + (capacity.editors.join(", ") || "None")),
-    node("p", node("strong", info.stop || "Dispatch enabled"), " · " + pending.length + " outstanding stop acknowledgments"));
+    dispatch);
   for (const a of pending) panel.append(link(a.commission_id, a.commission_id + " · " + names[a.task] + " / " + a.number + " "));
   panel.append(node("h2", "Assignments"), node("p", "Expand a lead for specialists and receipts. Missed checks leave status unknown."));
   // Bind each attempt to the brief in force at intent, even after a rebrief.

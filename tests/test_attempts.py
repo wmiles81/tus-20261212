@@ -185,3 +185,28 @@ def test_changed_upload_rejected_before_attachment(run):
     assert run.send("attempt.block", evidence=[key]).status_code == 409
     assert run.read() == before
     assert run.owner.get("/api/commissions/C1/evidence/" + key).status_code == 404
+
+
+@pytest.mark.parametrize("departure", ["decline", "reconcile", "block"])
+def test_lead_departure_holds_unfinished_specialists(run, departure):
+    run.start()
+    run.start("discovery")
+    run.finish("discovery")
+    run.start("marketing")
+    assert run.send("attempt.return", task="marketing", evidence="work").is_success
+    assert run.send("attempt.receipt", task="marketing", evidence="received").is_success
+    assert run.send("attempt.intent", task="finance").is_success
+    assert run.send("attempt." + departure, evidence="lead left").is_success
+    assert run.send("attempt.dispatch", task="finance", path="/root/f", evidence="sent").status_code == 409
+    assert run.send("attempt.review", task="marketing", review="passed", evidence="review").status_code == 409
+    if departure == "block":
+        assert run.send("attempt.reconcile", evidence="lead stopped").is_success
+    assert run.send("attempt.intent").status_code == 409
+    for task in ("finance", "marketing"):
+        assert run.send("attempt.reconcile", task=task, evidence="confirmed stopped").is_success
+    run.start()
+    for task in ("marketing", "finance", "book-development"):
+        run.start(task)
+        run.finish(task)
+    run.finish()
+    assert run.read()["candidate"]["contributions"]["discovery"]["revision"] == 1

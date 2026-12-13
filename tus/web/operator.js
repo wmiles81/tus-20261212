@@ -65,9 +65,9 @@ function eventForm(row, task, attempt, event) {
 }
 
 export function exchange(row, closed) {
+  const held = closed || row.stop || row.attempts.some(a => a.needs_interruption);
   const panel = node("section", node("h2", "Operator log"),
-    node("p", "Record intent before dispatch in Codex. Check for a stop before launching. Attach separate evidence for each event."));
-  if (row.stop) panel.append(styled("p", "warning", "Interrupt workers and editors manually. Record confirmed terminations below."));
+    node("p", held ? "Do not launch. Interrupt workers and editors manually. Record confirmed terminations below." : "Record intent before dispatch in Codex. Check for a stop before launching. Attach separate evidence for each event."));
   const lead = row.attempts.find(a => a.current && a.task === "chief");
   for (const task of row.tasks) {
     const attempt = row.attempts.find(a => a.current && a.task === task.id);
@@ -80,7 +80,7 @@ export function exchange(row, closed) {
       if (attempt.device === session.device || attempt.interrupted) {
         for (const event of events) entry.append(group(labels[event], eventForm(row, task.id, attempt, event)));
       } else entry.append(node("p", "Reserved on another device."));
-    } else if (!closed && !row.stop && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
+    } else if (!held && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
       entry.append(eventForm(row, task.id, null, "intent"));
     } else entry.append(node("p", "Dispatch unavailable. Specialists require a working lead."));
   }

@@ -136,7 +136,11 @@ def _intent(db, principal, command, observed, next_check):
     if editor is not None:
         _require(isinstance(editor, str) and re.fullmatch("[a-z0-9_-]{1,64}", editor))
     parent = None
-    if task != "chief":
+    if task == "chief":
+        unfinished = db.execute("""SELECT 1 FROM attempt WHERE commission_id=? AND task!='chief'
+                                   AND current=1 AND state!='reviewed'""", (target,)).fetchone()
+        _require(not unfinished, 409, "Reconcile unfinished specialists before replacing the lead.")
+    else:
         lead = db.execute("""SELECT id FROM attempt WHERE commission_id=? AND task='chief'
                              AND current=1 AND interrupted=0 AND state='working'""", (target,)).fetchone()
         _require(lead, 409, "A working lead is required.")
@@ -268,10 +272,15 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
     extras = {"dispatch": {"path"}, "return": {"handoff"}, "review": {"review"}}
     _require(set(data) <= {"task", "attempt", "evidence", "observed_at", "next_check"} | extras.get(event, set()))
     allowed, state = TRANSITIONS[event]
-    held = frozen or row["interrupted"] or not row["current"]
+    # Check the exact parent too, including attempts created before cascading stops.
+    orphan = task != "chief" and not db.execute(
+        """SELECT 1 FROM attempt WHERE commission_id=? AND id=? AND task='chief'
+           AND current=1 AND interrupted=0 AND state='working'""", (target, row["parent_attempt"])
+    ).fetchone()
+    held = frozen or row["interrupted"] or not row["current"] or orphan
     late = event == "return" and (held or row["state"] in {"returned", "received", "reviewed", "blocked"})
     if event == "reconcile" and row["state"] in {"returned", "received"}:
-        _require(row["interrupted"], 409, "Stop dispatch before retiring an unreviewed handoff.")
+        _require(row["interrupted"] or orphan, 409, "Stop dispatch before retiring an unreviewed handoff.")
     if not late:
         _require(row["current"] and row["state"] in allowed and (not held or event == "reconcile"),
                  409, "Attempt cannot advance. Check interruption and previous receipts.")
@@ -305,6 +314,9 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
     if event == "return":
         db.execute("""UPDATE attempt SET revision=(SELECT COALESCE(MAX(revision),0)+1 FROM attempt
                       WHERE commission_id=? AND task=?) WHERE id=?""", (target, task, row["id"]))
+    if task == "chief" and event in {"decline", "reconcile", "block"}:
+        db.execute("""UPDATE attempt SET interrupted=1 WHERE parent_attempt=?
+                      AND current=1 AND state!='reviewed'""", (row["id"],))
     current = event not in {"decline", "reconcile"}
     db.execute("UPDATE attempt SET state=?,observed_at=?,next_check=?,current=? WHERE id=?",
                (state, observed, next_check, current, row["id"]))
