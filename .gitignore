@@ -13,3 +13,7 @@ __pycache__/
 /clients/**/.build/
 /clients/**/.swiftpm/
 /clients/**/DerivedData/
+
+/clients/android/.gradle/
+/clients/android/.kotlin/
+/clients/android/local.properties
