@@ -82,4 +82,28 @@ final class OriginTests: XCTestCase {
             XCTAssertEqual(canReveal(active: true, sessionStatus: expected), status == 200)
         }
     }
+
+    @MainActor
+    func testSceneCoverAbovePresentedMedia() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let media = UIWindow(windowScene: scene)
+        media.rootViewController = UIViewController()
+        media.windowLevel = .alert + 1
+        media.isHidden = false
+        defer { media.isHidden = true }
+
+        let cover = SceneCover()
+        cover.show(over: scene)
+        let window = try XCTUnwrap(cover.window)
+        XCTAssertTrue(window.windowScene === scene)
+        XCTAssertGreaterThan(window.windowLevel, media.windowLevel)
+        XCTAssertFalse(window.isHidden)
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertEqual(window.bounds.size, scene.coordinateSpace.bounds.size)
+        cover.show(over: scene)
+        XCTAssertTrue(cover.window === window)
+        cover.hide()
+        XCTAssertTrue(window.isHidden)
+        XCTAssertNil(cover.window)
+    }
 }

@@ -40,6 +40,35 @@ let refreshScript = """
     return 0;
     """
 
+// A native full-screen player can be presented in another window above the Desk.
+@MainActor
+final class SceneCover {
+    private(set) var window: UIWindow?
+
+    func show(over scene: UIWindowScene) {
+        if window?.windowScene === scene { return }
+        hide()
+        let mask = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        controller.view.backgroundColor = .systemBackground
+        controller.view.accessibilityViewIsModal = true
+        controller.view.isAccessibilityElement = true
+        controller.view.accessibilityLabel = "Checking Desk access"
+        mask.rootViewController = controller
+        mask.isOpaque = true
+        mask.backgroundColor = .systemBackground
+        let highest = scene.windows.map { $0.windowLevel.rawValue }.max() ?? 0
+        mask.windowLevel = UIWindow.Level(rawValue: max(highest, UIWindow.Level.alert.rawValue) + 1)
+        mask.isHidden = false
+        window = mask
+    }
+
+    func hide() {
+        window?.isHidden = true
+        window = nil
+    }
+}
+
 private struct DeskBrowser: UIViewRepresentable {
     let origin: URL
     @Binding var failed: Bool
@@ -56,6 +85,7 @@ private struct DeskBrowser: UIViewRepresentable {
             child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             host.addSubview(child)
         }
+        coordinator.host = host
         coordinator.start()
         return host
     }
@@ -64,6 +94,8 @@ private struct DeskBrowser: UIViewRepresentable {
 
     static func dismantleUIView(_ host: UIView, coordinator: Coordinator) {
         coordinator.cover()
+        let mask = coordinator.sceneCover
+        coordinator.web.closeAllMediaPresentations { mask.hide() }
         coordinator.web.stopLoading()
         NotificationCenter.default.removeObserver(coordinator)
     }
@@ -74,6 +106,9 @@ private struct DeskBrowser: UIViewRepresentable {
         @Binding var failed: Bool
         let web: WKWebView
         let shield = UIView()
+        weak var host: UIView?
+        private weak var lastScene: UIWindowScene?
+        let sceneCover = SceneCover()
         private var ready = false
         private var generation = 0
 
@@ -124,28 +159,35 @@ private struct DeskBrowser: UIViewRepresentable {
         }
 
         @objc private func sceneChanged(_ event: Notification) {
-            guard let scene = event.object as? UIScene, scene === web.window?.windowScene else { return }
+            guard let scene = event.object as? UIScene, scene === (host?.window?.windowScene ?? lastScene) else { return }
             if event.name == UIScene.willDeactivateNotification { cover() } else { refresh() }
         }
 
-        private var active: Bool { web.window?.windowScene?.activationState == .foregroundActive }
+        private var active: Bool { host?.window?.windowScene?.activationState == .foregroundActive }
 
         func cover() {
             generation += 1
+            if ready, let scene = host?.window?.windowScene ?? lastScene { sceneCover.show(over: scene) }
             shield.isHidden = false
             web.accessibilityElementsHidden = true
             web.isUserInteractionEnabled = false
             web.endEditing(true)
             web.evaluateJavaScript("window.TUS?.suspend()")
+            web.closeAllMediaPresentations(completionHandler: nil)
         }
 
         private func refresh() {
             guard ready, active else { return }
+            lastScene = host?.window?.windowScene
             generation += 1
             let attempt = generation
-            web.callAsyncJavaScript(refreshScript, arguments: [:], in: nil, in: .page) { [weak self] result in
+            Task { [weak self, web] in
+                // Wait for the native player to exit before checking or revealing any page.
+                await web.closeAllMediaPresentations()
+                guard self?.generation == attempt, self?.active == true else { return }
+                let result = try? await web.callAsyncJavaScript(refreshScript, arguments: [:], in: nil, contentWorld: .page)
                 guard let self, attempt == self.generation, self.active else { return }
-                let status = (try? result.get() as? Int) ?? 0
+                let status = result as? Int ?? 0
                 guard canReveal(active: self.active, sessionStatus: status) || status == 401 || status == 403 else {
                     self.failed = true
                     return
@@ -153,6 +195,7 @@ private struct DeskBrowser: UIViewRepresentable {
                 self.web.accessibilityElementsHidden = false
                 self.web.isUserInteractionEnabled = true
                 self.shield.isHidden = true
+                self.sceneCover.hide()
             }
         }
 
