@@ -174,6 +174,23 @@ MIGRATIONS = (
             actions TEXT NOT NULL, scope TEXT NOT NULL, expires_at REAL NOT NULL
         )""",
     ),
+    (
+        "ALTER TABLE device ADD COLUMN delegated INTEGER NOT NULL DEFAULT 0",
+        """CREATE TABLE appointment (
+            id TEXT PRIMARY KEY, division TEXT, version INTEGER NOT NULL
+        )""",
+        """CREATE TABLE budget (
+            commission_id TEXT PRIMARY KEY REFERENCES commission(id),
+            ceiling INTEGER NOT NULL CHECK(ceiling>=0), estimate INTEGER,
+            committed INTEGER NOT NULL DEFAULT 0, actual INTEGER
+        )""",
+        "INSERT INTO budget(commission_id,ceiling) SELECT id,0 FROM commission",
+        """CREATE TABLE pitch (
+            id TEXT PRIMARY KEY REFERENCES receipt(request_id) DEFERRABLE INITIALLY DEFERRED,
+            source TEXT NOT NULL REFERENCES commission(id), state TEXT NOT NULL,
+            commission_id TEXT UNIQUE REFERENCES commission(id)
+        )""",
+    ),
 )
 
 

@@ -93,7 +93,7 @@ def test_recovery_replaces_browser(tmp_path, pair_terminal):
     assert "httponly" in cookie and "samesite=strict" in cookie
     old.headers["X-TUS-Proof"] = result.json()["proof"]
     original = old.get("/api/session").json()
-    assert set(original) == {"actor", "role", "device", "csrf", "allowed_actions"}
+    assert set(original) == {"actor", "role", "device", "csrf", "allowed_actions", "scope", "version"}
 
     for proof in (None, "incorrect"):
         with pytest.raises(access.RecoveryRequired):

@@ -12,7 +12,6 @@ from fastapi import HTTPException
 
 from .access import Principal, access_db, check, scope_for
 from .db import record_audit
-from .directory import SPECIALISTS
 from .evidence import _store, preserve, read_preserved, verify_manifest
 
 
@@ -64,6 +63,14 @@ def _owned(db, principal, target, attempt, *, recovery=False):
                                     (revoked_at IS NOT NULL OR expires_at<=?)""",
                                  (row["device"], time.time())).fetchone()
         if unavailable:
+            return row
+        # A narrower, expired or withdrawn delegation can strand an interrupted attempt.
+        device = db.execute("SELECT * FROM device WHERE id=?", (row["device"],)).fetchone()
+        try:
+            previous = Principal("local-operator", "operator", row["device"], device["version"])
+            check(db, previous, "attempt.reconcile", target)
+            check(db, previous, "evidence.upload", target)
+        except HTTPException:
             return row
     _require(row and row["device"] == principal.device, 403, "Attempt unavailable.")
     return row
@@ -240,7 +247,9 @@ def _verify_inputs(db, row, event):
     manifest = _result(db, row)["manifest"]
     if row["task"] == "chief":
         contributions = _contributions(db, row["commission_id"])
-        _require(contributions.keys() == SPECIALISTS.keys(), 409, "Four reviewed contributions required.")
+        required = {r[0] for r in db.execute("SELECT id FROM task WHERE commission_id=? AND parent_id IS NOT NULL",
+                                             (row["commission_id"],))}
+        _require(contributions.keys() == required, 409, "All assigned contributions require review.")
         inputs = {k: v["attempt"] for k, v in contributions.items()}
         if event == "return":
             db.execute("UPDATE attempt SET inputs=? WHERE id=?", (json.dumps(inputs), row["id"]))
@@ -261,7 +270,7 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
     if action.startswith("dispatch."):
         return _dispatch_control(db, command, status)
     task = data.get("task")
-    _require(_text(task) and (task == "chief" or task in SPECIALISTS))
+    _require(_text(task) and db.execute("SELECT 1 FROM task WHERE commission_id=? AND id=?", (target, task)).fetchone())
     now = datetime.now(timezone.utc)
     observed = _time(data["observed_at"]) if "observed_at" in data else now
     _require(observed <= now)
@@ -293,7 +302,7 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
         _require(row["current"] and row["state"] in allowed and (not held or event == "reconcile"),
                  409, "Attempt cannot advance. Check interruption and previous receipts.")
         _require(observed >= row["observed_at"], 409, "Observation precedes previous receipt.")
-    acting = task
+    acting = db.execute("SELECT resident FROM task WHERE commission_id=? AND id=?", (target, task)).fetchone()[0]
     if event == "dispatch":
         path = data.get("path")
         _require(_text(path) and re.fullmatch(r"/root(?:/[A-Za-z0-9_-]+)+", path))
@@ -336,6 +345,7 @@ def record_attempt(db: sqlite3.Connection, principal: Principal, command: dict) 
 def attempts_for(db, target):
     result = []
     now = datetime.now(timezone.utc)
+    residents = dict(db.execute("SELECT id,resident FROM task WHERE commission_id=?", (target,)))
     for row in db.execute("SELECT * FROM attempt WHERE commission_id=? ORDER BY rowid", (target,)):
         events = list(_events(db, row["id"]))
         active = row["current"] and row["state"] in ACTIVE
@@ -346,7 +356,7 @@ def attempts_for(db, target):
         expiry = next((e["payload"]["handoff"].get("expires_at") for e in events
                        if not e["late"] and e["action"] == "attempt.return"), None)
         result.append(dict(row, current=bool(row["current"]), interrupted=bool(row["interrupted"]),
-                           status=status, source="Operator-reported", resident=row["task"],
+                           status=status, source="Operator-reported", resident=residents[row["task"]],
                            late=any(e["late"] for e in events), events=events,
                            deployed=bool(active and row["path"]), needs_interruption=needs_interruption,
                            freshness="stale" if expiry and _time(expiry) < now else None))

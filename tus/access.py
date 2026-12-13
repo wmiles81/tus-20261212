@@ -116,9 +116,13 @@ def _session_digest(cookie: str, proof: str) -> str:
 
 
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
-OWNER_ACTIONS = {"read", "enroll", "commission.create", "commission.revise", "dispatch.stop", "dispatch.resume",
-                 "device.revoke", "machine.lost", "decision.accept", "decision.return", "decision.defer", "decision.cancel"}
+ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost", "delegation.set", "appointment.set"}
+OWNER_ACTIONS = ADMIN | {
+    "management", "budget.set", "pitch.pass", "release.authorize", "read", "commission.create", "commission.revise",
+    "dispatch.stop", "dispatch.resume", "decision.accept", "decision.return", "decision.defer", "decision.cancel",
+}
 OPERATOR_ACTIONS = {
+    "pitch.submit", "oversight.report",
     "attempt.intent", "attempt.dispatch", "attempt.ack", "attempt.return", "attempt.receipt",
     "attempt.review", "attempt.decline", "attempt.block", "attempt.reconcile", "evidence.upload",
 }
@@ -256,8 +260,8 @@ ROLE_ACTIONS = {
     "observer": {"read"},
     "inspector-general": {"read", "oversight.report"},
 }
-ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost"}
-GLOBAL = ADMIN | {"dispatch.stop", "dispatch.resume"}
+MANAGEMENT = ADMIN | {"management", "budget.set", "pitch.pass", "release.authorize"}
+GLOBAL = MANAGEMENT | {"commission.create", "dispatch.stop", "dispatch.resume"}
 
 
 def _actor(row) -> str:
@@ -278,13 +282,15 @@ def permissions(db, principal):
         actions.intersection_update(ceiling)
         # Only unrestricted management may create another unrestricted client.
         if not OWNER_ACTIONS <= actions:
-            actions.difference_update(ADMIN)
+            actions.difference_update(MANAGEMENT)
     scope = json.loads(row["scope"])
     if principal.role == "owner" and not scope:
         scope = None
     else:
         actions.difference_update(GLOBAL)
-    if principal.role not in ("owner", "operator"):
+    if principal.role == "operator" and not row["delegated"]:
+        actions.discard("oversight.report")
+    elif principal.role != "owner":
         grant = db.execute("""SELECT * FROM role_grant WHERE device=? AND role=? AND expires_at>?""",
                            (principal.device, principal.role, now)).fetchone()
         if not grant:
@@ -315,7 +321,11 @@ def check(db: sqlite3.Connection, principal: Principal, action: str, target: str
             return
     elif action == "enroll" and target == "device":
         return
-    elif action in {"device.revoke", "device.set"} and DEVICE_ID.fullmatch(target) and target != principal.device:
+    elif action == "management" and target == "management":
+        return
+    elif action == "appointment.set" and re.fullmatch(r"resident-[a-z-]{1,36}", target):
+        return
+    elif action in {"device.revoke", "device.set", "delegation.set"} and DEVICE_ID.fullmatch(target) and target != principal.device:
         return
     elif action == "machine.lost" and MACHINE_ID.fullmatch(target):
         if not db.execute("SELECT 1 FROM device WHERE id=? AND machine=?", (principal.device, target)).fetchone():

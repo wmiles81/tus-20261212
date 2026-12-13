@@ -1,6 +1,8 @@
 import {api, watchDispatch, request, link, node, styled, group, workspace, button} from "./main.js";
 
 export const names = {
+  "perry-nance": "Perry Nance", "roz-fine": "Roz Fine", "kit-varela": "Kit Varela",
+  "sol-baca": "Sol Baca", "inez-bell": "Inez Bell", "della-roy": "Della Roy",
   chief: "Chief of Staff", discovery: "Discovery", "book-development": "Book Development",
   marketing: "Marketing", finance: "Finance", owner: "Owner", operator: "Operator",
 };
@@ -41,7 +43,7 @@ export function timestamp(value) {
 }
 
 function worker(a, children, lookup) {
-  const summary = node("summary", node("span", names[a.task]), " · " + a.commission_id +
+  const summary = node("summary", node("span", names[a.resident]), " · " + a.commission_id +
     " / Attempt " + a.number + " · ", node("strong", a.status));
   if (a.freshness) summary.append(" · ", styled("span", "warning", a.freshness));
   if (!a.current) summary.append(" · Archived");
@@ -71,7 +73,7 @@ function worker(a, children, lookup) {
     if (!entry.open) return;
     try {
       const brief = (await lookup(a.commission_id)).get(a.id);
-      assignment.textContent = a.task === "chief" ? brief.purpose : brief.contributions[a.task];
+      assignment.textContent = a.task === "chief" || brief.route ? brief.purpose : brief.contributions[a.task];
     } catch {
       assignment.textContent = "Assignment unavailable. Refresh to retry.";
     }
@@ -96,8 +98,9 @@ export async function showAgents(commission) {
     " · " + pending.length + " outstanding stop acknowledgments");
   watchDispatch(panel, async () => {
     const fresh = await api(path);
-    const count = fresh.attempts.filter(a => a.needs_interruption).length;
-    if (fresh.stop_id !== info.stop_id || count !== pending.length) {
+    const ids = new Set(fresh.attempts.filter(a => a.needs_interruption).map(a => a.id));
+    const count = ids.size;
+    if (fresh.stop_id !== info.stop_id || count !== pending.length || pending.some(a => !ids.has(a.id))) {
       return (fresh.stop || "Interruptions changed") + " · " + count + " outstanding stop acknowledgments";
     }
   }, reason => {
@@ -110,7 +113,7 @@ export async function showAgents(commission) {
       node("strong", "Capacity · " + (capacity.available ?? "unknown"))),
     node("p", capacity.source + " · Editors held · " + (capacity.editors.join(", ") || "None")),
     dispatch);
-  for (const a of pending) panel.append(link(a.commission_id, a.commission_id + " · " + names[a.task] + " / " + a.number + " "));
+  for (const a of pending) panel.append(link(a.commission_id, a.commission_id + " · " + names[a.resident] + " / " + a.number + " "));
   panel.append(node("h2", "Assignments"), node("p", "Expand a lead for specialists and receipts. Missed checks leave status unknown."));
   // Bind each attempt to the brief in force at intent, even after a rebrief.
   const assignments = new Map();
@@ -132,6 +135,6 @@ export async function showAgents(commission) {
   if (!info.attempts.length) panel.append(node("p", "No reported attempts."));
   panel.append(node("h2", "Queue"));
   for (const task of info.queued) panel.append(node("p", link(task.commission_id, task.commission_id),
-    " · " + names[task.id] + " · " + task.deliverable));
+    " · " + names[task.resident] + " · " + task.deliverable));
   if (!info.queued.length) panel.append(node("p", "No queued tasks."));
 }

@@ -71,22 +71,22 @@ export function exchange(row, closed) {
   const lead = row.attempts.find(a => a.current && a.task === "chief");
   for (const task of row.tasks) {
     const attempt = row.attempts.find(a => a.current && a.task === task.id);
-    const summary = names[task.id] + " · " + (attempt ? attempt.status + " / " + attempt.number : "Unassigned");
+    const summary = names[task.resident] + " · " + (attempt ? attempt.status + " / " + attempt.number : "Unassigned");
     const entry = group(summary, node("p", task.deliverable));
     panel.append(entry);
     if (attempt) {
       entry.append(node("small", attempt.id + " · " + attempt.session + " · " + (attempt.path || "No path")));
       const events = attempt.interrupted ? ["reconcile"] : transitions[attempt.state];
       if (attempt.device === session.device || attempt.interrupted) {
-        for (const event of events) entry.append(group(labels[event], eventForm(row, task.id, attempt, event)));
+        for (const event of events) if (session.allowed_actions.includes("attempt." + event)) entry.append(group(labels[event], eventForm(row, task.id, attempt, event)));
       } else entry.append(node("p", "Reserved on another device."));
-    } else if (!held && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
+    } else if (session.allowed_actions.includes("attempt.intent") && !held && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
       entry.append(eventForm(row, task.id, null, "intent"));
     } else entry.append(node("p", "Dispatch unavailable. Specialists require a working lead."));
   }
   const late = row.attempts.filter(a => a.device === session.device &&
     (!a.current || a.interrupted || ["returned", "received", "reviewed", "blocked"].includes(a.state)));
-  if (late.length) panel.append(group("Late returns · Excluded from review",
-    ...late.map(a => group(names[a.task] + " / " + a.number + " · " + a.id, eventForm(row, a.task, a, "return")))));
+  if (late.length && session.allowed_actions.includes("attempt.return")) panel.append(group("Late returns · Excluded from review",
+    ...late.map(a => group(names[a.resident] + " / " + a.number + " · " + a.id, eventForm(row, a.task, a, "return")))));
   return panel;
 }

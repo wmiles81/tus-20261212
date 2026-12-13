@@ -18,17 +18,24 @@ MACHINE_ID = re.compile(r"machine-[A-Za-z0-9_-]{1,32}")
 DEVICE_ACTIONS = {"device.revoke", "machine.lost"}
 
 
+CONFIRMED = DEVICE_ACTIONS | {"device.set", "delegation.set", "appointment.set", "budget.set", "release.authorize"}
+
+
 def session_view(db: sqlite3.Connection, principal: Principal) -> dict:
-    actions, _ = access.permissions(db, principal)
+    actions, scope = access.permissions(db, principal)
     return {"actor": principal.actor, "role": principal.role, "device": principal.device,
-            "allowed_actions": sorted(actions)}
+            "allowed_actions": sorted(actions), "scope": scope, "version": principal.version}
 
 
 def inventory(db, principal):
     check(db, principal, "enroll", "device")
     rows = db.execute("""SELECT id,role,label,machine,scope,ceiling,version,expires_at,revoked_at
                          FROM device ORDER BY rowid""")
-    return {"devices": [dict(r, scope=json.loads(r["scope"]), ceiling=json.loads(r["ceiling"])) for r in rows],
+    grants = {g["device"]: dict(g, actions=json.loads(g["actions"]), scope=json.loads(g["scope"]))
+              for g in db.execute("SELECT * FROM role_grant")}
+    return {"devices": [dict(r, scope=json.loads(r["scope"]), ceiling=json.loads(r["ceiling"]),
+                             grant=grants.get(r["id"])) for r in rows],
+            "roles": {k: sorted(access.ROLE_ACTIONS[k]) for k in ("operator", "owner")},
             "machines": [dict(r) for r in db.execute("SELECT * FROM machine ORDER BY rowid")]}
 
 
@@ -90,7 +97,7 @@ def confirm(home, principal, body):
         try:
             if (set(body) == {"command", "passphrase"} and isinstance(command, dict)
                     and set(command) == {"action", "target", "request_id", "payload", "version"}
-                    and isinstance(command["action"], str) and command["action"] in DEVICE_ACTIONS
+                    and isinstance(command["action"], str) and command["action"] in CONFIRMED
                     and isinstance(command["target"], str) and isinstance(phrase, str) and len(phrase) <= 512
                     and not re.search(r"[\ud800-\udfff]", phrase)):
                 check(db, principal, command["action"], command["target"])

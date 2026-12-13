@@ -50,8 +50,11 @@ def assess(db, target, brief):
         return None
 
     blockers, advisories = [], []
-    if candidate["contributions"].keys() != SPECIALISTS.keys():
-        blockers.append("Four reviewed contributions required.")
+    required = SPECIALISTS.keys()
+    if "route" in brief:
+        required = {brief["resident"]} if brief["route"] == "lead" else set()
+    if candidate["contributions"].keys() != required:
+        blockers.append("All assigned contributions require review.")
     work = {"chief": candidate, **candidate["contributions"]}
     blockers.extend(_forecast_blockers(work))
     home = db_home(db)

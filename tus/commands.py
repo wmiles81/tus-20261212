@@ -13,7 +13,8 @@ from .attempts import CLOSED, attempts_for, interrupt, record_attempt, retire, s
 from .db import record_audit
 from .decisions import assess, decide, decisions_for
 from .directory import SPECIALISTS
-from .devices import DEVICE_ACTIONS, DEVICE_ID, MACHINE_ID, administer, command_digest, consume
+from .management import MANAGED, PRIVATE, INDEPENDENT, DEVICE_CHANGES, assignments, authorize_pitch, manage
+from .devices import CONFIRMED, DEVICE_ACTIONS, DEVICE_ID, MACHINE_ID, administer, command_digest, consume
 
 
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
@@ -32,36 +33,49 @@ def _brief(db, target, payload, *, revise):
     contributions = payload.get("contributions")
     checks = payload.get("required_checks")
     sources = payload.get("source_ids")
+    routed = "route" in payload
+    fields = {"project", "purpose", "lead", "reviewer", "source_ids", "deliverable", "required_checks", "cost_ceiling"}
+    fields |= {"route", "resident", "division"} if routed else {"contributions"}
+    if "pitch_id" in payload and not revise:
+        fields.add("pitch_id")
     if not (
-        set(payload) == {"project", "purpose", "lead", "reviewer", "source_ids",
-                         "deliverable", "contributions", "required_checks", "cost_ceiling"}
+        set(payload) == fields
         and _text(payload["project"]) and _text(payload["purpose"])
-        and payload["lead"] == "chief" and payload["reviewer"] == "owner"
-        and payload["deliverable"] == "recommendation"
+        and payload["reviewer"] == "owner"
         and type(payload["cost_ceiling"]) is int and payload["cost_ceiling"] == 0
-        and isinstance(contributions, dict) and contributions.keys() == SPECIALISTS.keys()
-        and all(map(_text, contributions.values()))
+        and (routed or (payload["lead"] == "chief" and payload["deliverable"] == "recommendation"
+             and isinstance(contributions, dict) and contributions.keys() == SPECIALISTS.keys()
+             and all(map(_text, contributions.values()))))
         and isinstance(checks, list) and checks and all(map(_text, checks)) and len(set(checks)) == len(checks)
         and isinstance(sources, list) and sources
         and all(source in ("owner-brief", "discovery-inventory") for source in sources)
     ):
         raise HTTPException(422, "Only existing-source, zero-cost internal recommendations are supported.")
+    staff = assignments(db, payload)
     db.execute("INSERT OR IGNORE INTO project(name) VALUES (?)", (payload["project"],))
     if revise:
+        previous = json.loads(db.execute("SELECT brief FROM commission WHERE id=?", (target,)).fetchone()[0])
+        if any(previous.get(k) != payload.get(k) for k in ("route", "resident", "division", "lead", "deliverable")):
+            raise HTTPException(422, "Use a new commission to change the route.")
+        if "pitch_id" in previous:
+            payload = dict(payload, pitch_id=previous["pitch_id"])
         interrupt(db, target)
         retire(db, target, all_tasks=True)
         db.execute("""UPDATE commission SET project_id=(SELECT id FROM project WHERE name=?),
                       brief=? WHERE id=?""", (payload["project"], canonical(payload), target))
         db.executemany("UPDATE task SET deliverable=? WHERE commission_id=? AND id=?",
-                       [(value, target, key) for key, value in contributions.items()])
+                       [(value, target, key) for key, _, value in staff])
         return "queued"
 
     db.execute("""INSERT INTO commission(id,project_id,brief,version,status)
                   SELECT ?,id,?,0,'queued' FROM project WHERE name=?""",
                (target, canonical(payload), payload["project"]))
+    db.execute("INSERT INTO budget(commission_id,ceiling) VALUES (?,0)", (target,))
+    if "pitch_id" in payload:
+        authorize_pitch(db, target, payload)
     db.executemany("INSERT INTO task(commission_id,id,resident,parent_id,deliverable) VALUES (?,?,?,?,?)",
-                   [(target, "chief", "chief", None, payload["deliverable"]),
-                    *((target, key, key, "chief", contributions[key]) for key in SPECIALISTS)])
+                   [(target, "chief", payload["lead"], None, payload["deliverable"]),
+                    *((target, key, resident, "chief", value) for key, resident, value in staff)])
     return "queued"
 
 
@@ -74,7 +88,7 @@ def receipt(db, principal, request_id):
                      (request_id, principal.actor, principal.device)).fetchone()
     if not row:
         raise HTTPException(404, "Receipt unavailable.")
-    check(db, principal, row["action"] if row["action"] in DEVICE_ACTIONS else "read", row["target"])
+    check(db, principal, row["action"] if row["action"] in DEVICE_ACTIONS | MANAGED else "read", row["target"])
     return _receipt(row)
 
 
@@ -122,11 +136,13 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
         audit.update(request_id=request_id, revision=str(version))
         if action in OWNER_ACTIONS | OPERATOR_ACTIONS:
             audit_action = action
-        pattern = {"device.revoke": DEVICE_ID, "machine.lost": MACHINE_ID}.get(action, LIVE_ID)
+        pattern = {"device.revoke": DEVICE_ID, "machine.lost": MACHINE_ID,
+                   "appointment.set": re.compile(r"resident-[a-z-]{1,36}"),
+                   **dict.fromkeys(DEVICE_CHANGES, DEVICE_ID)}.get(action, LIVE_ID)
         if target != "CL01" and not pattern.fullmatch(target):
             raise HTTPException(422, "Invalid target.")
         audit_target = target
-        if action in ("read", "enroll"):
+        if action in ("read", "enroll", "management"):
             raise HTTPException(403, "Unsupported command.")
         with access_db(home) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -138,15 +154,24 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                     raise HTTPException(409, "Request ID already used.")
                 return _receipt(prior)
             started = False
-            sensitive = action in DEVICE_ACTIONS
+            sensitive = action in CONFIRMED
             try:
                 if sensitive:
                     consume(db, principal, digest)
                 db.execute("SAVEPOINT mutation")
                 started = True
-                status = (administer if sensitive else _apply)(db, principal, command)
+                if action in DEVICE_ACTIONS:
+                    status = administer(db, principal, command)
+                elif action in MANAGED:
+                    if db.execute("SELECT pending FROM recovery_state").fetchone()[0]:
+                        raise HTTPException(409, "Restore pending. Reconcile and resume dispatch first.")
+                    status = manage(db, principal, command)["status"]
+                    if action not in INDEPENDENT:
+                        db.execute("UPDATE commission SET version=version+1 WHERE id=?", (target,))
+                else:
+                    status = _apply(db, principal, command)
                 version += 1
-                if not sensitive:
+                if action not in DEVICE_ACTIONS | MANAGED:
                     db.execute("UPDATE commission SET status=?, version=? WHERE id=?", (status, version, target))
                 db.execute("""INSERT INTO receipt(request_id,actor,device,digest,target,version,action,status)
                               VALUES (?,?,?,?,?,?,?,?)""",
@@ -188,6 +213,6 @@ def detail(db, principal, target):
     history = db.execute("""SELECT request_id,actor,device,at,action,status,version,payload
                             FROM history JOIN receipt USING(request_id) WHERE target=? ORDER BY version""", (target,))
     return {**dict(row), "title": brief["project"], "brief": brief, "tasks": [dict(t) for t in tasks],
-            "history": [dict(h, payload=json.loads(h["payload"])) for h in history],
+            "history": [dict(h, payload=json.loads(h["payload"])) for h in history if h["action"] not in PRIVATE],
             **stop_info(db), "attempts": attempts_for(db, target), "candidate": assess(db, target, brief),
             "decisions": decisions_for(db, target)}

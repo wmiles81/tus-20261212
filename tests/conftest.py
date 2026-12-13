@@ -189,7 +189,7 @@ def enroll(passphrase):
         client = TestClient(owner.app, base_url=str(owner.base_url), headers={"Origin": owner.headers["Origin"]})
         code = {"code": result.json()["code"]}
         paired = client.post("/api/pair", json=code)
-        assert paired.is_success and paired.json()["role"] == role
+        assert paired.is_success and paired.json()["role"] == ("owner" if role == "companion" else role)
         assert client.post("/api/pair", json=code).status_code == 403
         client.headers["X-TUS-Proof"] = paired.json()["proof"]
         client.headers["X-TUS-CSRF"] = client.get("/api/session").json()["csrf"]

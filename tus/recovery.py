@@ -56,11 +56,16 @@ def _validate(db):
             or db.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
             or db.execute("PRAGMA foreign_key_check").fetchone()
             or db.execute("""SELECT 1 FROM receipt r LEFT JOIN history h USING(request_id)
-                             LEFT JOIN commission c ON c.id=r.target
+                             LEFT JOIN commission c ON c.id=r.target LEFT JOIN appointment a ON a.id=r.target
                              LEFT JOIN device d ON d.id=r.target LEFT JOIN machine m ON m.id=r.target
                              WHERE h.request_id IS NULL OR CASE r.action
                              WHEN 'device.revoke' THEN d.id IS NULL
+                             WHEN 'device.set' THEN d.id IS NULL
+                             WHEN 'delegation.set' THEN d.id IS NULL
+                             WHEN 'appointment.set' THEN a.id IS NULL
+                             WHEN 'pitch.submit' THEN NOT EXISTS (SELECT 1 FROM pitch WHERE id=r.request_id AND source=c.id)
                              WHEN 'machine.lost' THEN m.id IS NULL ELSE c.id IS NULL END""").fetchone()
+            or db.execute("SELECT 1 FROM commission c LEFT JOIN budget b ON b.commission_id=c.id WHERE b.ceiling IS NULL").fetchone()
             or not db.execute("SELECT 1 FROM dispatch_control WHERE id=1").fetchone()
             or not db.execute("SELECT 1 FROM recovery_state WHERE id=1").fetchone()):
         raise ValueError("Invalid registry or relationships.")

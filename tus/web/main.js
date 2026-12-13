@@ -358,7 +358,7 @@ async function reconcile() {
   sessionStorage.removeItem(key);
 }
 
-export async function command(row, action, payload, files = []) {
+export async function command(row, action, payload, files = [], options = {}) {
   if (sending || !session || !error.hidden || !navigator.onLine || permission?.stale) return;
   const key = pendingKey();
   const request_id = crypto.randomUUID();
@@ -374,9 +374,13 @@ export async function command(row, action, payload, files = []) {
     }
     if (!navigator.onLine || !error.hidden) return disconnected();
     if (permission?.stale) return;
+    const body = {request_id, action, payload, target: row.id, version: row.version};
+    if (options.passphrase) {
+      await post("/api/confirm", {command: body, passphrase: options.passphrase});
+      if (!session || key !== pendingKey() || !navigator.onLine || !error.hidden) return;
+    }
     sessionStorage.setItem(key, request_id);
-    const result = await post("/api/commands",
-      {request_id, action, payload, target: row.id, version: row.version});
+    const result = await post("/api/commands", body);
     message = recorded(result);
   } catch (failure) {
     if (!failure.status || failure.status >= 500) {
@@ -399,6 +403,7 @@ export async function command(row, action, payload, files = []) {
     if (!message) lockCommands();
   }
   sessionStorage.removeItem(key);
+  if (options.stay) return load();
   if (action === "commission.create" && !created) return load();
   if (location.hash === "#" + row.id) await load();
   else location.hash = row.id;
@@ -418,7 +423,7 @@ async function load() {
     if (current !== generation) return;
     const target = location.hash.slice(1) || "desk";
     const owner = session.role === "owner";
-    const historical = owner && (target === "evidence" || route.some(([id]) => id === target));
+    const historical = owner && !session.scope && (target === "evidence" || route.some(([id]) => id === target));
     if (historical) {
       const record = await api("/api/commissions/CL01");
       if (current !== generation) return;
@@ -430,9 +435,10 @@ async function load() {
     await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical, created);
     created = null;
     if (current !== generation) return;
-    $("#limits").textContent = session.role + " · This Mac " + session.device.slice(0, 6) +
-      (owner ? " · Management · CL01 read-only" : " · Assigned work only");
-    if (owner) {
+    $("#limits").textContent = session.role + " · Device " + session.device.slice(0, 6) +
+      (session.allowed_actions.includes("management") ? " · Management · CL01 read-only" :
+        " · " + (session.scope?.join(", ") || "All commissions") + " · " + session.allowed_actions.join(", "));
+    if (owner && !session.scope) {
       const backup = desk.last_verified_backup;
       $("#limits").textContent += " · Last verified backup " +
         (backup ? new Date(backup).toLocaleString() : "unavailable");
@@ -475,7 +481,10 @@ async function heartbeat() {
     if (watching) {
       const reason = await watching.check();
       if (current === generation && token === beat && reason) holdDispatch(reason);
-    } else await api("/api/session");
+    } else {
+      const fresh = await api("/api/session");
+      if (current === generation && (fresh.device !== session.device || fresh.version !== session.version)) await load();
+    }
   } catch (failure) {
     if (current === generation && token === beat && failure.status !== 401) disconnected();
   }

@@ -2,6 +2,9 @@ import {api, watchDispatch, post, command, link, node, styled, group, session, w
 import {showAgents, agentsButton, names, files, describe, timestamp} from "./agents.js";
 import {exchange} from "./operator.js";
 
+import {renderManagement, devices, proposals, staffed, opportunities, release} from "./management.js";
+
+const can = action => session.allowed_actions.includes(action);
 const trial = {
   discovery: "Report KDSPY marketplace, query or category, date, source and sales estimates, or identify gaps.",
   "book-development": "Test one premise.",
@@ -22,7 +25,7 @@ const next = {
 function desk(rows) {
   const list = node("section", styled("div", "bar", node("h2", owner() ? "Commissions" : "Assigned commissions"),
     agentsButton(null)));
-  if (!rows.length) list.append(node("p", owner() ? "Issue a brief to queue a recommendation." : "No assignments in scope."));
+  if (!rows.length) list.append(node("p", can("commission.create") ? "Issue a brief to queue a recommendation." : "No assignments in scope."));
   for (const row of [...rows].sort((a,b) => Number(b.status === "reviewed") - Number(a.status === "reviewed"))) {
     list.append(styled("div", "project", projectLink(row), node("span", next[row.status] || "Operator follow-up"),
       styled("strong", "state", row.status + " · v" + row.version)));
@@ -115,18 +118,18 @@ function decisions(row) {
       label.querySelector("input").value = n.id;
       return label;
     });
-    if (!c.blockers.length) section.append(form("Approve", data =>
+    if (can("decision.accept") && !c.blockers.length) section.append(form("Approve", data =>
       confirm(row, "decision.accept", {...target, acknowledged: data.getAll("note")}, "Confirm approval",
         "Close this recommendation. Approval launches no work, publication, spending or messages."),
     node("p", "Approval closes the recommendation only. Acknowledge each gap and objection."), ...checks));
-    section.append(group("Send back", form("Request revision", data =>
+    if (can("decision.return")) section.append(group("Send back", form("Request revision", data =>
       confirm(row, "decision.return", {...target, change: data.get("change")}, "Confirm revision",
-        "The Chief of Staff will need a new attempt. Keep the specialist reviews and wait for operator dispatch."),
-    field("One change for the Chief of Staff", "change", "", "area"))),
-    button("Defer", () => confirm(row, "decision.defer", target, "Confirm deferral",
+        names[row.brief.lead] + " will need a new attempt. Keep the specialist reviews and wait for operator dispatch."),
+    field("One change for " + names[row.brief.lead], "change", "", "area"))));
+    if (can("decision.defer")) section.append(button("Defer", () => confirm(row, "decision.defer", target, "Confirm deferral",
       "Leave this choice open. Evidence may expire while you wait."), true));
   }
-  section.append(" ", button("Cancel commission", () => confirm(row, "decision.cancel", target,
+  if (can("decision.cancel")) section.append(" ", button("Cancel commission", () => confirm(row, "decision.cancel", target,
     "Confirm cancellation", "Close this commission. The operator must interrupt and reconcile unfinished attempts."), true));
   return section;
 }
@@ -139,15 +142,16 @@ export async function openCommission(id) {
   document.title = row.title + " · TUS";
   const waiting = row.attempts.filter(a => a.needs_interruption);
   const control = styled("div", "controls", agentsButton(id));
-  if (owner()) control.append(row.stop
+  if (can(row.stop ? "dispatch.resume" : "dispatch.stop")) control.append(row.stop
     ? button("Resume dispatch", () => confirm(row, "dispatch.resume", {stop_id: row.stop_id}, "Confirm resume",
       "Allow new attempts company-wide. Stopped attempts remain interrupted."), true)
     : button("Stop dispatch", () => confirm(row, "dispatch.stop", {}, "Confirm stop",
       "Stop new dispatch company-wide. The operator must interrupt workers and editors and record acknowledgments."), true));
-  const brief = group("Brief, inputs and limits", node("p", limits), node("p", b.source_ids.join(" · ")),
+  const brief = group("Brief, inputs and limits", node("p", b.route ? names[b.lead] + " leads · " + b.division + " · " + b.deliverable + " assessment only · $0 paid" : limits), node("p", b.source_ids.join(" · ")),
     node("p", "Checks · " + b.required_checks.join(", ")),
-    ...row.tasks.map(t => node("p", node("strong", names[t.id]), " · " + t.deliverable)));
-  if (owner() && !closed(row)) brief.append(group("Revise entire brief", intake(row)));
+    ...row.tasks.map(t => node("p", node("strong", names[t.resident]), " · " + t.deliverable)));
+  if (can("commission.revise") && !closed(row)) brief.append(group("Revise entire brief",
+    b.route ? staffed(row) : intake(row)));
   const latest = row.history.at(-1);
   const dispatch = node("p", node("strong", next[row.status] || "Operator follow-up"), " · " +
     (row.stop || (closed(row) || waiting.length ? "Dispatch unavailable" : "Dispatch enabled")) +
@@ -155,21 +159,22 @@ export async function openCommission(id) {
   panel.append(node("section", eyebrow(id + " / v" + row.version + " · " + row.status),
     node("h1", row.title), node("p", b.purpose), control, node("small", "Latest · " + latest.action + " · " + timestamp(latest.at)),
     dispatch,
-    ...waiting.map(a => node("strong", names[a.task] + " / " + a.number + " ")), brief));
+    ...waiting.map(a => node("strong", names[a.resident] + " / " + a.number + " ")), brief));
   const decision = row.decisions.at(-1);
   const latestBrief = row.history.findLast(event => event.action.startsWith("commission."));
   if (decision?.action === "decision.return" && decision.version > latestBrief.version) {
     panel.append(node("p", node("strong", "Requested change · "), decision.payload.change));
   }
   if (row.candidate) panel.append(node("section", eyebrow("Reviewed recommendation"), submission(id, row.candidate, row.attempts)));
-  if (!owner()) {
+  proposals(panel, row);
+  if (session.role === "operator" && session.allowed_actions.some(a => a.startsWith("attempt."))) {
     const log = exchange(row, closed(row));
     panel.append(log);
     watchDispatch(panel, async () => {
       const fresh = await api("/api/commissions/" + id);
       if (fresh.version !== row.version || fresh.stop_id !== row.stop_id ||
           fresh.attempts.some(a => a.needs_interruption && !waiting.some(w => w.id === a.id))) {
-        const stops = fresh.attempts.filter(a => a.needs_interruption).map(a => names[a.task]);
+        const stops = fresh.attempts.filter(a => a.needs_interruption).map(a => names[a.resident]);
         return (fresh.stop || fresh.status) + (stops.length ? " · Interrupt manually · " + stops.join(", ") : "");
       }
     }, reason => {
@@ -178,7 +183,8 @@ export async function openCommission(id) {
       dispatch.textContent = "Do not launch. " + reason + ". Save unsent notes before Refresh. This log is out of date.";
       log.querySelector("p").textContent = dispatch.textContent;
     });
-  } else if (!closed(row)) panel.append(decisions(row));
+  } else if (!closed(row) && session.allowed_actions.some(a => a.startsWith("decision."))) panel.append(decisions(row));
+  if (can("management") && can("release.authorize") && row.status === "accepted") await release(panel, row);
   const history = node("section", node("h2", "Decision history"));
   if (!row.decisions.length) history.append(node("p", "No decisions yet."));
   for (const item of row.decisions.slice().reverse()) {
@@ -210,7 +216,7 @@ async function county(rows) {
         entry.append(node("p", project ? projectLink(project) : link("CL01", "CL01 · Historical review")));
       }
       if (!resident.commission_ids.length) entry.append(node("p", "No recorded assignments."));
-      if (resident.id === "chief") entry.append(link("new", "Issue a brief"));
+      if (can("commission.create") && resident.id === "chief") entry.append(link("new", "Issue a brief"));
       list.append(entry);
     }
     for (const item of [...directory.divisions, ...directory.services]) {
@@ -227,12 +233,21 @@ async function county(rows) {
 function access(rows) {
   const output = node("p");
   output.setAttribute("role", "status");
-  const role = node("select", node("option", "operator"), node("option", "owner"));
-  const scope = node("fieldset", node("legend", "Operator scope · Choose at least one"),
+  const role = node("select", node("option", "operator"), node("option", "companion"), node("option", "owner"));
+  const machine = () => "machine-" + crypto.randomUUID().replaceAll("-", "");
+  const permissions = node("p");
+  const scope = node("fieldset", node("legend", "Operator needs an assignment. Empty companion scope includes all commissions."),
     ...rows.map(row => field(row.id + " · " + row.title, row.id, false, "checkbox", false)));
-  role.onchange = () => { scope.hidden = role.value === "owner"; output.replaceChildren(); };
+  role.onchange = () => {
+    scope.hidden = role.value === "owner";
+    permissions.textContent = {operator: "Manual attempt recording, evidence and proposals within scope. No Owner powers.",
+      companion: "Inspection only. Enable individual controls after pairing.",
+      owner: "Full management, decisions, access changes, budgets and emergency stop across all commissions."}[role.value];
+    output.replaceChildren();
+  };
+  role.onchange();
   const enroll = form("Create pairing code", async (data, element) => {
-    const body = {role: role.value, device: data.get("device"), passphrase: data.get("phrase"),
+    const body = {role: role.value, device: data.get("device"), machine: data.get("machine"), passphrase: data.get("phrase"),
       scope: scope.hidden ? [] : rows.filter(row => data.has(row.id)).map(row => row.id)};
     element.elements.phrase.value = "";
     output.replaceChildren();
@@ -244,6 +259,7 @@ function access(rows) {
     save.disabled = true;
     try {
       const result = await post("/api/enroll", body);
+      element.elements.machine.value = machine();
       const secret = node("code", result.code);
       output.replaceChildren(body.role + " · " + body.device + " · Use once within five minutes ", secret);
       setTimeout(() => secret.remove(), 300000);
@@ -253,7 +269,8 @@ function access(rows) {
       save.disabled = !navigator.onLine || !document.querySelector("#error").hidden;
     }
   }, node("p", "Pair in another browser profile or the Mac app. Owner grants management across all commissions."),
-  field("Device name", "device"), node("label", "Role", role), scope,
+  field("Device name", "device"), field("Machine ID · Reuse the registered ID on the same physical machine", "machine", machine()),
+  node("label", "Role", role), permissions, scope,
   field("Owner confirmation passphrase", "phrase", "", "password"));
   return node("section", node("h1", "Access"), enroll, output);
 }
@@ -264,11 +281,14 @@ export async function routeWork(target, rows, historical, created) {
   if (historical && target !== "desk") return;
   if (!historical) {
     workspace.append(nav);
-    const titles = {new: "New commission", county: "County", access: "Access"};
+    const titles = {management: "Management", opportunities: "Opportunities", new: "New commission", county: "County", access: "Access"};
     document.title = (titles[target] || "Executive Desk") + " · TUS";
   }
   nav.classList.add("destinations");
-  if (owner()) nav.append(link("county", "County"), link("new", "New commission"), link("access", "Access"));
+  if (owner() && !session.scope) nav.append(link("county", "County"));
+  if (can("commission.create")) nav.append(link("new", "New commission"));
+  if (can("management")) nav.append(link("opportunities", "Opportunities"), link("management", "Management"));
+  if (can("enroll")) nav.append(link("access", "Access"));
   nav.append(button("Refresh", () => location.reload()));
   const project = rows.find(r => r.id === target);
   const scope = rows.find(r => "agents/" + r.id === target);
@@ -279,12 +299,25 @@ export async function routeWork(target, rows, historical, created) {
     else for (const row of rows) nav.append(link("agents/" + row.id, "Only " + row.id));
     return showAgents(scope?.id || null);
   }
-  if (owner() && target === "county") return county(rows);
-  if (owner() && target === "new") {
+  if (owner() && !session.scope && target === "county") return county(rows);
+  if (can("commission.create") && target === "new") {
     let n = 1;
     while (rows.some(r => r.id === "C" + n)) n++;
-    return workspace.append(node("section", node("h1", "New commission"), intake({id: "C" + n, version: 0})));
+    const row = {id: "C" + n, version: 0};
+    workspace.append(node("section", node("h1", "New commission"), intake(row)));
+    if (can("management")) {
+      const panel = node("section", node("h2", "Resident assessment"));
+      workspace.append(panel);
+      panel.append(staffed(row, (await api("/api/management")).appointments));
+    }
+    return;
   }
-  if (owner() && target === "access") return workspace.append(access(rows));
+  if (can("enroll") && target === "access") {
+    const panel = access(rows);
+    workspace.append(panel);
+    return devices(panel, rows);
+  }
+  if (can("management") && target === "management") return renderManagement(workspace, session);
+  if (can("management") && target === "opportunities") return opportunities(workspace, trial);
   nav.after(desk(rows));
 }

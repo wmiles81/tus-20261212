@@ -14,6 +14,7 @@ from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, c
 from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
 from .directory import directory
+from .management import overview
 from .devices import confirm, inventory, session_view
 from .db import connect, home_lock, migrate, record_audit
 from .evidence import PREVIEW_TYPES, commission_detail, read_preview
@@ -114,7 +115,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/{module}.js")
     def script(module: str):
-        if module not in {"main", "work", "agents", "operator"}:
+        if module not in {"main", "work", "agents", "operator", "management"}:
             raise HTTPException(404, "Unknown module.")
         return FileResponse(web / f"{module}.js", media_type="text/javascript")
 
@@ -135,6 +136,13 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         principal = require(request, "read", "session")
         with audited_read(principal, "session") as db:
             return {**session_view(db, principal), "csrf": csrf_for(request.cookies[COOKIE])}
+
+    @app.get("/api/management")
+    def management(request: Request):
+        principal = require(request, "management", "management")
+        with audited_read(principal, "management", "management") as db:
+            db.execute("BEGIN")
+            return overview(db, principal)
 
     @app.get("/api/devices")
     def devices(request: Request):
