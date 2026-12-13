@@ -65,6 +65,9 @@ def test_report_and_operator_proofs_are_rechecked(owner, source):
     assert report.status_code == 200
     assert str(source) not in report.text
     assert "private folder" not in report.text
+    assert "Drive/folder/project.fcproj" not in report.text
+    assert "/root/private-store" not in report.text
+    assert "cache/voice.wav" not in report.text
     assert "/root/perry_nance/inez_bell" in report.text
     (source / "Inez-Edit_v1.md").write_text("New unverified report.")
     (source / "README.md").unlink()
@@ -73,3 +76,28 @@ def test_report_and_operator_proofs_are_rechecked(owner, source):
     credits = {item["name"]: item["status"] for item in record["credits"]}
     assert credits["Inez Bell"] == "changed"
     assert record["operator_work"][0]["status"] == "missing"
+
+
+def test_verify_has_three_states(tmp_path, owner, source):
+    from tus.evidence import verify
+
+    home = tmp_path / "private"
+    assert verify(home, "unknown") == "missing"
+    assert verify(home, "07B") == "verified"
+    clip = source / "Performance-Media_v4/07B.mp4"
+    clip.write_bytes(b"different")
+    assert verify(home, "07B") == "changed"
+    clip.unlink()
+    assert verify(home, "07B") == "missing"
+
+
+def test_evidence_lookup_requires_owner(owner, monkeypatch):
+    from tus import app
+
+    class NoLookup:
+        def get(self, key):
+            raise AssertionError(f"Premature lookup: {key}")
+
+    owner.cookies.clear()
+    monkeypatch.setattr(app, "PREVIEW_TYPES", NoLookup())
+    assert owner.get("/api/evidence/07A").status_code == 401

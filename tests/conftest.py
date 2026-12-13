@@ -32,6 +32,9 @@ def source(tmp_path):
         (source / f"{report}_v1.md").write_text(f"Synthetic report for {report}\n")
     (source / "Inez-Edit_v1.md").write_text(
         f"Opened `{source}/private folder/project.fcproj`.\n"
+        "Opened /Volumes/Private Drive/folder/project.fcproj.\n"
+        "Copied from /root/private-store/project.fcproj.\n"
+        "Relinked /root/perry_nance/inez_bell/cache/voice.wav.\n"
         "Inez Bell `/root/perry_nance/inez_bell`\n"
     )
     (source / "README.md").write_text("Codex operated LTX.\n")

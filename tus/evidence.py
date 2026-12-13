@@ -16,11 +16,28 @@ PREVIEW_TYPES = {
         for asset_id, (_, kind) in LINKED_MEDIA.items()
     },
 }
-PRIVATE_PATH = re.compile(
-    r"`(?:file://)?/(?!root(?:/|\b))[^`\n]+`|"
-    r"(?<![\w./])(?:file://)?/(?!root(?:/|\b))[^\s`<>)|]+"
-    r"|(?:\.\./)+[^\s`<>)|]+|[A-Za-z]:\\[^\s`<>)|]+"
-)
+WORKER_IDS = {"/root/perry_nance"} | {
+    f"/root/perry_nance/{name.lower().replace(' ', '_')}"
+    for name, _ in REPORTS.values()
+    if name != "Perry Nance"
+}
+PATH_START = re.compile(r"(?<![\w./])(?:file://|~/|/|[A-Za-z]:[\\/]|\\\\)(?=\S)")
+PARENT_LINK = re.compile(r"\]\((?:\.\./)+[^)\n]*\)")
+
+
+def _safe_report(contents: bytes) -> bytes:
+    lines = []
+    for line in contents.decode("utf-8", errors="replace").splitlines(keepends=True):
+        text = PARENT_LINK.sub("]([local path withheld])", line)
+        scan = text
+        for worker_id in WORKER_IDS:
+            scan = scan.replace(f"`{worker_id}`", "[worker ID]")
+        if PATH_START.search(scan) or "../" in scan:
+            # A bare path can contain spaces. Withhold the whole line rather
+            # than exposing the suffix after a guessed end of the path.
+            text = "[line withheld because it contains a local path]\n"
+        lines.append(text)
+    return "".join(lines).encode()
 
 
 def _observe(home: Path, asset_id: str, *, capture: bool) -> tuple[str, bytes]:
@@ -58,20 +75,20 @@ def _observe(home: Path, asset_id: str, *, capture: bool) -> tuple[str, bytes]:
 
 
 def verify(home: Path, asset_id: str) -> str:
-    """Verify a pinned asset or indicate that it has never been pinned."""
-    return _observe(home, asset_id, capture=False)[0]
+    """Return verified, missing or changed. An absent pin is missing here."""
+    status, _ = _observe(home, asset_id, capture=False)
+    return "missing" if status == "unverified" else status
 
 
 def read_preview(home: Path, asset_id: str) -> tuple[str, bytes]:
     status, contents = _observe(home, asset_id, capture=True)
     if status == "verified" and asset_id in REPORTS:
-        report = contents.decode("utf-8", errors="replace")
-        contents = PRIVATE_PATH.sub("[local path withheld]", report).encode()
+        contents = _safe_report(contents)
     return status, contents
 
 
 def _current_status(home: Path, item: dict) -> str:
-    status = verify(home, item["id"])
+    status, _ = _observe(home, item["id"], capture=False)
     return item["status"] if status == "unverified" else status
 
 

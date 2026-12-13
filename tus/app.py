@@ -116,8 +116,8 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/api/evidence/{asset_id}")
     def evidence(request: Request, asset_id: str):
+        require(request, "read", "evidence-preview")
         media_type = PREVIEW_TYPES.get(asset_id)
-        require(request, "read", asset_id if media_type else "unknown-evidence")
         if media_type is None:
             raise HTTPException(404, "Evidence preview not found.")
         status, content = read_preview(home, asset_id)
