@@ -90,14 +90,14 @@ fresh="${drill:?}/registry"
 Inspect the report before proceeding. For a drill requiring login, use the backup’s recovery secret at the first prompt and the newly rotated drill secret for the second command. Keep the original secret for the live registry. Run each command separately.
 
 ```sh
-~/.venvs/tus/bin/python -m tus --home "$fresh" pair
+~/.venvs/tus/bin/python -m tus --home "$fresh" pair --old-host-isolated
 ~/.venvs/tus/bin/python -m tus --home "$fresh" passphrase
 ~/.venvs/tus/bin/python -m tus --home "$fresh" serve
 ```
 
 Stop the drill with Control-C before restarting normal service. Protect the drill copy as private data.
 
-Read the report for missing, changed or unverified sources, dependent work, interrupted assignments and dispatch blocks. Recheck originals. For replacement, run `pair` using the original recovery secret, retain the rotated secret, set a fresh passphrase with it, start and pair again. Use the same explicit `--home` before each CLI command for a drill, including foreground `serve`. Login startup always uses the default home. Old sessions and grants remain invalid. Enroll a new scoped operator, reconcile interrupted attempts with termination evidence and have the Owner confirm **Resume dispatch** before fresh intents.
+Read the report for missing, changed or unverified sources, dependent work, interrupted assignments and dispatch blocks. Recheck originals. For replacement, run `pair --old-host-isolated` only after confirming isolation of the old authority. Supply the original recovery secret and retain the rotated secret. Set a fresh passphrase with it, start the service and pair again. Use the same explicit `--home` before each CLI command for a drill, including foreground `serve`. Login startup always uses the default home. Old sessions and grants remain invalid. Enroll a new scoped operator, reconcile interrupted attempts with termination evidence and have the Owner confirm **Resume dispatch** before fresh intents.
 
 ## Private acceptance exercise
 

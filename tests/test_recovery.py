@@ -52,7 +52,9 @@ def test_isolated_restore(run, tmp_path, source, passphrase):
         access.issue_pair(fresh)
     with pytest.raises(access.RecoveryRequired):
         access.issue_pair(fresh, recovery="invalid")
-    code = access.issue_pair(fresh, recovery=recovery)
+    with pytest.raises(access.RecoveryRequired):
+        access.issue_pair(fresh, recovery=recovery)
+    code = access.issue_pair(fresh, recovery=recovery, old_host_isolated=True)
     rotated = access.sys.stdout.getvalue().split()[-1]
     assert rotated != recovery
     with pytest.raises(access.RecoveryRequired):

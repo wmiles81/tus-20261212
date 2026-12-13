@@ -93,7 +93,7 @@ def test_recovery_replaces_browser(tmp_path, pair_terminal):
     assert "httponly" in cookie and "samesite=strict" in cookie
     old.headers["X-TUS-Proof"] = result.json()["proof"]
     original = old.get("/api/session").json()
-    assert set(original) == {"actor", "role", "device", "csrf"}
+    assert set(original) == {"actor", "role", "device", "csrf", "allowed_actions"}
 
     for proof in (None, "incorrect"):
         with pytest.raises(access.RecoveryRequired):
@@ -115,7 +115,7 @@ def test_host_origin_csrf_and_unknown_action(tmp_path):
 
     @app.post("/test-write")
     def write(request: Request):
-        return {"role": access.require(request, "read", "test").role}
+        return {"role": access.require(request, "read", "session").role}
 
     @app.get("/test-unknown")
     def unknown(request: Request):
@@ -235,7 +235,7 @@ def test_audit_does_not_record_invalid_payload(tmp_path, pair_terminal):
     data = "synthetic-private-payload"
     assert client.post(
         "/api/pair", headers={"Origin": ORIGIN}, json={"code": data}
-    ).status_code == 422
+    ).status_code == 403
     assert client.post(
         "/api/pair", headers={"Origin": ORIGIN}, json={"code": code}
     ).status_code == 200

@@ -57,7 +57,10 @@ def _validate(db):
             or db.execute("PRAGMA foreign_key_check").fetchone()
             or db.execute("""SELECT 1 FROM receipt r LEFT JOIN history h USING(request_id)
                              LEFT JOIN commission c ON c.id=r.target
-                             WHERE h.request_id IS NULL OR c.id IS NULL""").fetchone()
+                             LEFT JOIN device d ON d.id=r.target LEFT JOIN machine m ON m.id=r.target
+                             WHERE h.request_id IS NULL OR CASE r.action
+                             WHEN 'device.revoke' THEN d.id IS NULL
+                             WHEN 'machine.lost' THEN m.id IS NULL ELSE c.id IS NULL END""").fetchone()
             or not db.execute("SELECT 1 FROM dispatch_control WHERE id=1").fetchone()
             or not db.execute("SELECT 1 FROM recovery_state WHERE id=1").fetchone()):
         raise ValueError("Invalid registry or relationships.")
@@ -87,7 +90,9 @@ def _copy_evidence(source, destination, items):
 
 def _suspend(db):
     db.execute("DELETE FROM pair_challenge")
-    db.execute("""UPDATE device SET revoked_at=coalesce(revoked_at,?), scope='[]',
+    db.execute("DELETE FROM confirmation")
+    db.execute("DELETE FROM role_grant")
+    db.execute("""UPDATE device SET revoked_at=coalesce(revoked_at,?), scope='[]', ceiling='[]',
                   session_digest=lower(hex(randomblob(32)))""", (time.time(),))
     db.execute("UPDATE owner SET salt=NULL, verifier=NULL, recovery_digest='', failures=0, retry_at=0")
     interrupt(db, None)
@@ -147,9 +152,13 @@ def _unpack(backup, stage):
     with closing(sqlite3.connect(path)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema=OFF")
-        _validate(db)
+        version = db.execute("PRAGMA user_version").fetchone()[0]
         if manifest != _manifest(db, path) or not db.execute("SELECT proof FROM recovery_state").fetchone()[0]:
             raise ValueError("Inconsistent manifest.")
+        # Check the original bytes before upgrading only the isolated staging copy.
+        if 6 <= version < len(MIGRATIONS):
+            migrate(db)
+        _validate(db)
         evidence = backup / "evidence"
         if (evidence.is_symlink() or not evidence.is_dir()
                 or set(os.listdir(evidence)) != {i["id"] for i in manifest["evidence"]}):

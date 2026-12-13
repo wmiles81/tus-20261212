@@ -1,6 +1,5 @@
 """Authorize, apply and receipt a single local command in one writer transaction."""
 
-import hashlib
 import json
 import re
 import sqlite3
@@ -14,6 +13,7 @@ from .attempts import CLOSED, attempts_for, interrupt, record_attempt, retire, s
 from .db import record_audit
 from .decisions import assess, decide, decisions_for
 from .directory import SPECIALISTS
+from .devices import DEVICE_ACTIONS, DEVICE_ID, MACHINE_ID, administer, command_digest, consume
 
 
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
@@ -74,7 +74,7 @@ def receipt(db, principal, request_id):
                      (request_id, principal.actor, principal.device)).fetchone()
     if not row:
         raise HTTPException(404, "Receipt unavailable.")
-    check(db, principal, "read", row["target"])
+    check(db, principal, row["action"] if row["action"] in DEVICE_ACTIONS else "read", row["target"])
     return _receipt(row)
 
 
@@ -122,7 +122,8 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
         audit.update(request_id=request_id, revision=str(version))
         if action in OWNER_ACTIONS | OPERATOR_ACTIONS:
             audit_action = action
-        if target != "CL01" and not LIVE_ID.fullmatch(target):
+        pattern = {"device.revoke": DEVICE_ID, "machine.lost": MACHINE_ID}.get(action, LIVE_ID)
+        if target != "CL01" and not pattern.fullmatch(target):
             raise HTTPException(422, "Invalid target.")
         audit_target = target
         if action in ("read", "enroll"):
@@ -130,26 +131,39 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
         with access_db(home) as db:
             db.execute("BEGIN IMMEDIATE")
             check(db, principal, action, target)
-            try:
-                digest = hashlib.sha256(canonical(command).encode()).hexdigest()
-            except ValueError:
-                raise HTTPException(422, "Invalid command.") from None
+            digest = command_digest(command)
             prior = db.execute("SELECT * FROM receipt WHERE request_id=?", (request_id,)).fetchone()
             if prior:
                 if (prior["actor"], prior["device"], prior["digest"]) != (principal.actor, principal.device, digest):
                     raise HTTPException(409, "Request ID already used.")
                 return _receipt(prior)
-            status = _apply(db, principal, command)
-            version += 1
-            db.execute("UPDATE commission SET status=?, version=? WHERE id=?", (status, version, target))
-            db.execute("""INSERT INTO receipt(request_id,actor,device,digest,target,version,action,status)
-                          VALUES (?,?,?,?,?,?,?,?)""",
-                       (request_id, principal.actor, principal.device, digest, target, version, action, status))
-            db.execute("INSERT INTO history(request_id,at,payload) VALUES (?,?,?)",
-                       (request_id, datetime.now(timezone.utc).isoformat(), canonical(command["payload"])))
-            audit.update(revision=str(version))
-            record_audit(db, action, target, "granted", grant=principal.role, **audit)
-            return receipt(db, principal, request_id)
+            started = False
+            sensitive = action in DEVICE_ACTIONS
+            try:
+                if sensitive:
+                    consume(db, principal, digest)
+                db.execute("SAVEPOINT mutation")
+                started = True
+                status = (administer if sensitive else _apply)(db, principal, command)
+                version += 1
+                if not sensitive:
+                    db.execute("UPDATE commission SET status=?, version=? WHERE id=?", (status, version, target))
+                db.execute("""INSERT INTO receipt(request_id,actor,device,digest,target,version,action,status)
+                              VALUES (?,?,?,?,?,?,?,?)""",
+                           (request_id, principal.actor, principal.device, digest, target, version, action, status))
+                db.execute("INSERT INTO history(request_id,at,payload) VALUES (?,?,?)",
+                           (request_id, datetime.now(timezone.utc).isoformat(), canonical(command["payload"])))
+                check(db, principal, action, target)
+                audit.update(revision=str(version))
+                record_audit(db, action, target, "granted", grant=principal.role, **audit)
+                return receipt(db, principal, request_id)
+            except HTTPException:
+                # A failed mutation cannot resurrect a one-use confirmation.
+                if sensitive:
+                    if started:
+                        db.execute("ROLLBACK TO mutation")
+                    db.commit()
+                raise
     except HTTPException:
         with access_db(home) as db:
             record_audit(db, audit_action, audit_target, "denied", **audit)

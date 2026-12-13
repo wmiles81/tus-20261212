@@ -2,7 +2,6 @@
 
 import re
 from contextlib import asynccontextmanager, closing
-from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -11,10 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, csrf_for, enroll, redeem_pair, require
+from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, check, csrf_for, enroll, redeem_pair, require, scope_for
 from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
 from .directory import directory
+from .devices import confirm, inventory, session_view
 from .db import connect, home_lock, migrate, record_audit
 from .evidence import PREVIEW_TYPES, commission_detail, read_preview
 
@@ -65,9 +65,10 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.home = home
 
-    def denied(action: str, target: str) -> None:
+    def denied(action: str, target: str, principal=None) -> None:
         with access_db(home) as db:
-            record_audit(db, action, target, "denied")
+            record_audit(db, action, target, "denied", actor=principal.actor if principal else None,
+                         device=principal.device if principal else None)
 
     @app.middleware("http")
     async def local_boundary(request: Request, call_next):
@@ -85,7 +86,8 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
         await run_in_threadpool(denied, "http-validation", "local-service")
-        return JSONResponse({"detail": "Request is invalid."}, status_code=422)
+        status = 403 if request.url.path == "/api/pair" else 422
+        return JSONResponse({"detail": "Request is invalid."}, status_code=status)
 
     web = Path(__file__).with_name("web")
 
@@ -120,7 +122,20 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     @app.get("/api/session")
     def session(request: Request):
         principal = require(request, "read", "session")
-        return {**asdict(principal), "csrf": csrf_for(request.cookies[COOKIE])}
+        with access_db(home) as db:
+            return {**session_view(db, principal), "csrf": csrf_for(request.cookies[COOKIE])}
+
+    @app.get("/api/devices")
+    def devices(request: Request):
+        principal = require(request, "enroll", "device")
+        with access_db(home) as db:
+            db.execute("BEGIN")
+            return inventory(db, principal)
+
+    @app.post("/api/confirm")
+    def confirmation(request: Request, body: dict):
+        principal = require(request, "read", "commands")
+        return confirm(home, principal, body)
 
     @app.post("/api/enroll")
     def enroll_device(request: Request, body: dict):
@@ -139,7 +154,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             try:
                 return receipt(db, principal, request_id)
             except HTTPException:
-                denied("receipt.lookup", "receipt")
+                denied("receipt.lookup", "receipt", principal)
                 raise
 
     @app.get("/api/agents")
@@ -155,7 +170,11 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         target = commission_id if LIVE_ID.fullmatch(commission_id) else "unknown-commission"
         principal = await run_in_threadpool(require, request, "evidence.upload", target)
         content = await request.body()
-        return await run_in_threadpool(upload, home, principal, target, attempt, name, content)
+        try:
+            return await run_in_threadpool(upload, home, principal, target, attempt, name, content)
+        except HTTPException:
+            await run_in_threadpool(denied, "evidence.store", target, principal)
+            raise
 
     @app.get("/api/commissions/{commission_id}/evidence/{key}")
     def read_file(request: Request, commission_id: str, key: str):
@@ -169,17 +188,21 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/api/directory")
     def roster(request: Request):
-        require(request, "read", "directory")
+        principal = require(request, "read", "directory")
         with access_db(home) as db:
+            db.execute("BEGIN")
+            check(db, principal, "read", "directory")
             return directory(db)
 
     @app.get("/api/desk")
     def desk(request: Request):
         principal = require(request, "read", "desk")
         with access_db(home) as db:
+            db.execute("BEGIN")
             rows = summaries(db, principal)
+            restricted = scope_for(db, principal) is not None
             backup_time = db.execute("SELECT last_verified_backup FROM recovery_state").fetchone()[0]
-        if principal.role == "operator":
+        if restricted:
             return {"commissions": rows}
         record = commission_detail(home)
         rows.insert(0, {field: record[field] for field in ("id", "title", "status", "version")})
@@ -199,7 +222,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/api/evidence/{asset_id}")
     def evidence(request: Request, asset_id: str):
-        require(request, "read", "evidence-preview")
+        principal = require(request, "read", "evidence-preview")
         media_type = PREVIEW_TYPES.get(asset_id)
         if media_type is None:
             raise HTTPException(404, "Evidence preview not found.")
@@ -208,6 +231,8 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             raise HTTPException(409, "Evidence differs from the verified original.")
         if status != "verified":
             raise HTTPException(404, "Evidence preview is unavailable.")
+        with access_db(home) as db:
+            check(db, principal, "read", "evidence-preview")
         return _preview_response(content, media_type, request.headers.get("Range"))
 
     return app

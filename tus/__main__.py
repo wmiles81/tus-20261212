@@ -20,7 +20,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m tus")
     parser.add_argument("--home", type=Path, default=DEFAULT_HOME)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("pair", help="Issue a one-time pairing code at a local terminal")
+    pairing = commands.add_parser("pair", help="Issue a one-time pairing code at a local terminal")
+    pairing.add_argument("--old-host-isolated", action="store_true", help="Attest that the old authority is isolated")
     commands.add_parser("passphrase", help="Set the Owner confirmation passphrase offline")
     commands.add_parser("serve", help="Run the private loopback service")
     backup = commands.add_parser("backup", help="Save to a new directory on Owner-encrypted external storage")
@@ -62,7 +63,8 @@ def main() -> None:
         try:
             code = issue_pair(args.home)
         except RecoveryRequired:
-            code = issue_pair(args.home, recovery=getpass("Recovery secret: "))
+            code = issue_pair(args.home, recovery=getpass("Recovery secret: "),
+                              old_host_isolated=args.old_host_isolated)
         print(f"Pairing code (valid for five minutes): {code}")
     except BlockingIOError:
         parser.error("This TUS home is already in use. Stop the service before offline setup.")

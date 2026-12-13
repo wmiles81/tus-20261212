@@ -87,7 +87,7 @@ def test_recheck_revoked_device_before_replay(owner, brief):
         db.execute("UPDATE device SET revoked_at=1 WHERE id=?", (principal.device,))
     with pytest.raises(HTTPException) as revoked:
         submit(home, principal, brief)
-    assert revoked.value.status_code == 401
+    assert revoked.value.status_code == 403
     with closing(connect(home)) as db:
         assert db.execute("SELECT count(*) FROM history").fetchone()[0] == 1
         assert db.execute("SELECT outcome FROM audit ORDER BY id DESC").fetchone()[0] == "denied"

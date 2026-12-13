@@ -1,6 +1,7 @@
 """Manual operator observations. An intent is the only grant to launch one attempt."""
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -12,7 +13,7 @@ from fastapi import HTTPException
 from .access import Principal, access_db, check, scope_for
 from .db import record_audit
 from .directory import SPECIALISTS
-from .evidence import preserve, read_preserved, verify_manifest
+from .evidence import _store, preserve, read_preserved, verify_manifest
 
 
 PENDING = "dispatch pending"
@@ -79,6 +80,13 @@ def upload(home, principal, target, attempt, name, data):
             raise HTTPException(422, "Invalid file or unavailable private storage.") from None
         db.execute("""INSERT INTO evidence(id,attempt,name,size,sha256,device)
                       VALUES (:id,:attempt,:name,:size,:sha256,:device)""", dict(item, attempt=attempt, device=principal.device))
+        try:
+            check(db, principal, "evidence.upload", target)
+        except HTTPException:
+            # The session expired while writing this new, still uncommitted file.
+            with _store(home) as directory:
+                os.unlink(item["id"], dir_fd=directory)
+            raise
         record_audit(db, "evidence.store", target, "granted", actor=principal.actor,
                      device=principal.device, request_id=item["id"], grant=principal.role)
         return item

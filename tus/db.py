@@ -154,6 +154,26 @@ MIGRATIONS = (
         )""",
         "INSERT INTO recovery_state(id) VALUES (1)",
     ),
+    (
+        "CREATE TABLE machine (id TEXT PRIMARY KEY, lost_at REAL, version INTEGER NOT NULL DEFAULT 0)",
+        "ALTER TABLE device ADD COLUMN machine TEXT REFERENCES machine(id)",
+        "ALTER TABLE device ADD COLUMN version INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE device ADD COLUMN ceiling TEXT NOT NULL DEFAULT '[]'",
+        "INSERT INTO machine(id) SELECT 'machine-' || substr(id,1,32) FROM device",
+        "UPDATE device SET machine='machine-' || substr(id,1,32), ceiling='[\"*\"]'",
+        "DELETE FROM pair_challenge",
+        "ALTER TABLE pair_challenge ADD COLUMN machine TEXT REFERENCES machine(id)",
+        "ALTER TABLE pair_challenge ADD COLUMN ceiling TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE pair_challenge ADD COLUMN issuer_version INTEGER",
+        """CREATE TABLE confirmation (
+            device TEXT PRIMARY KEY REFERENCES device(id), version INTEGER NOT NULL,
+            digest TEXT NOT NULL, expires_at REAL NOT NULL
+        )""",
+        """CREATE TABLE role_grant (
+            device TEXT PRIMARY KEY REFERENCES device(id), role TEXT NOT NULL,
+            actions TEXT NOT NULL, scope TEXT NOT NULL, expires_at REAL NOT NULL
+        )""",
+    ),
 )
 
 
