@@ -30,6 +30,11 @@ def source(tmp_path):
         "Sol-Audition", "Inez-Edit", "Della-Continuity",
     ):
         (source / f"{report}_v1.md").write_text(f"Synthetic report for {report}\n")
+    (source / "Inez-Edit_v1.md").write_text(
+        f"Opened `{source}/private folder/project.fcproj`.\n"
+        "Inez Bell `/root/perry_nance/inez_bell`\n"
+    )
+    (source / "README.md").write_text("Codex operated LTX.\n")
     for take in range(1, 4):
         _media(source, f"Performance-Media_v4/Camera/Claire-{take:02}.mp4")
     return source
@@ -40,3 +45,31 @@ def _media(source, path):
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(f"Synthetic evidence for {path}\n".encode())
     return {"kind": {"Media": {"media": {"File": {"path": path}}}}}
+
+
+@pytest.fixture
+def owner(tmp_path, source, monkeypatch):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from tus import access
+    from tus.app import create_app
+    from tus.cl01 import import_cl01
+
+    class Terminal(StringIO):
+        def isatty(self):
+            return True
+
+    terminal = Terminal()
+    monkeypatch.setattr(access, "sys", SimpleNamespace(stdin=terminal, stdout=terminal))
+    home = tmp_path / "private"
+    import_cl01(home, source)
+    code = access.issue_pair(home)
+    origin = "http://127.0.0.1:8765"
+    with TestClient(create_app(home), base_url=origin) as client:
+        assert client.post(
+            "/api/pair", json={"code": code}, headers={"Origin": origin},
+        ).status_code == 200
+        yield client

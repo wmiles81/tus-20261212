@@ -1,10 +1,11 @@
 """The loopback-only local service."""
 
+import re
 from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -12,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .access import COOKIE, SAFE_METHODS, SESSION_SECONDS, access_db, csrf_for, redeem_pair, require
 from .db import connect, home_lock, migrate, record_audit
+from .evidence import PREVIEW_TYPES, commission_detail, read_preview
 
 
 HOST = "127.0.0.1"
@@ -20,6 +22,30 @@ PORT = 8765
 
 class PairBody(BaseModel):
     code: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+def _preview_response(content: bytes, media_type: str, byte_range: str | None) -> Response:
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if media_type == "text/plain":
+        return Response(content, media_type=media_type, headers=headers)
+    headers["Accept-Ranges"] = "bytes"
+    if byte_range is None:
+        return Response(content, media_type=media_type, headers=headers)
+    size = len(content)
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", byte_range)
+    if match and size and any(match.groups()):
+        first, last = match.groups()
+        if first:
+            start = int(first)
+            end = min(int(last), size - 1) if last else size - 1
+        else:
+            start = max(0, size - int(last))
+            end = size - 1
+        if start <= end:
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            return Response(content[start:end + 1], status_code=206, media_type=media_type, headers=headers)
+    headers["Content-Range"] = f"bytes */{size}"
+    return Response(status_code=416, headers=headers)
 
 
 def create_app(home: Path, *, port: int = PORT) -> FastAPI:
@@ -70,5 +96,35 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     def session(request: Request):
         principal = require(request, "read", "session")
         return {**asdict(principal), "csrf": csrf_for(request.cookies[COOKIE])}
+
+    @app.get("/api/desk")
+    def desk(request: Request):
+        require(request, "read", "desk")
+        record = commission_detail(home)
+        return {
+            "commissions": [{field: record[field] for field in ("id", "title", "status", "version")}],
+            "discovery": {"kdspy": "observed", "query": "unverified"},
+        }
+
+    @app.get("/api/commissions/{commission_id}")
+    def commission(request: Request, commission_id: str):
+        known = commission_id == "CL01"
+        require(request, "read", "CL01" if known else "unknown-commission")
+        if not known:
+            raise HTTPException(404, "Commission not found.")
+        return commission_detail(home)
+
+    @app.get("/api/evidence/{asset_id}")
+    def evidence(request: Request, asset_id: str):
+        media_type = PREVIEW_TYPES.get(asset_id)
+        require(request, "read", asset_id if media_type else "unknown-evidence")
+        if media_type is None:
+            raise HTTPException(404, "Evidence preview not found.")
+        status, content = read_preview(home, asset_id)
+        if status == "changed":
+            raise HTTPException(409, "Evidence differs from the verified original.")
+        if status != "verified":
+            raise HTTPException(404, "Evidence preview is unavailable.")
+        return _preview_response(content, media_type, request.headers.get("Range"))
 
     return app
