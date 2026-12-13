@@ -11,25 +11,12 @@ from tus.access import access_db
 from tus.recovery import backup_home, restore
 
 
-@pytest.fixture
-def local(batch, tmp_path, monkeypatch):
-    root = tmp_path / "worker"
-    root.mkdir(mode=0o700)
-    monkeypatch.setattr(worker, "utc_now", lambda: batch.now)
-    client = batch.client()
-    with closing(client):
-        host = worker.pair(client, batch.challenge("machine-three"), root)
-        assert host == "machine-three"
-        assert batch.authorize() == 200
-        yield client, root
-
-
 def claim(batch, client, index=1):
     return client.post("/api/commands", json=batch.claim_body(index)).raise_for_status().json()
 
 
-def test_clips(batch, local, tmp_path):
-    client, root = local
+def test_clips(batch, supervised_worker, tmp_path):
+    client, root = supervised_worker
     results = [worker.run_one(client, claim(batch, client, i), root) for i in range(1, 13)]
     assert batch.claim(13) == 403
     assert client.get("/api/compute/C1").status_code in (401, 403)
@@ -59,8 +46,8 @@ def test_clips(batch, local, tmp_path):
         batch.owner.__enter__()
 
 
-def test_changed_input(batch, local, monkeypatch):
-    client, root = local
+def test_changed_input(batch, supervised_worker, monkeypatch):
+    client, root = supervised_worker
     source = root / "inputs/synthetic.y4m"
     source.write_bytes(b"changed")
     monkeypatch.setattr(clips, "extract", lambda *a: pytest.fail("launched"))
@@ -69,8 +56,18 @@ def test_changed_input(batch, local, monkeypatch):
     assert batch.preview()["attempts"][0]["state"] == "blocked"
 
 
-def test_repeat_delivery(batch, local, monkeypatch):
-    client, root = local
+def test_premature_delivery(batch, supervised_worker):
+    client, root = supervised_worker
+    task = claim(batch, client)
+    with pytest.raises(FileNotFoundError):
+        worker.deliver(client, root, task["attempt"])
+    assert not (root / "attempts" / task["attempt"]).exists()
+    assert batch.preview()["attempts"][0]["state"] == "pending"
+    assert worker.run_one(client, task, root)["status"] == "awaiting review"
+
+
+def test_repeat_delivery(batch, supervised_worker, monkeypatch):
+    client, root = supervised_worker
     task = claim(batch, client)
     post = client.post
     def drop(url, **kwargs):
@@ -91,8 +88,8 @@ def test_repeat_delivery(batch, local, monkeypatch):
 
 
 @pytest.mark.parametrize("change", ["late", "revoked", "different", "hash"])
-def test_held(batch, local, monkeypatch, change):
-    client, root = local
+def test_held(batch, supervised_worker, monkeypatch, change):
+    client, root = supervised_worker
     post = client.post
     def tamper(url, **kwargs):
         body = kwargs["json"]
@@ -115,8 +112,8 @@ def test_held(batch, local, monkeypatch, change):
     assert batch.preview()["attempts"][0]["state"] == "held"
 
 
-def test_changed_task_and_oversized_command(batch, local):
-    client, root = local
+def test_changed_task_and_oversized_command(batch, supervised_worker):
+    client, root = supervised_worker
     task = claim(batch, client)
     task["task"]["limits"]["paid_calls"] = 1
     with pytest.raises(ValueError):
@@ -125,8 +122,8 @@ def test_changed_task_and_oversized_command(batch, local):
     assert client.post("/api/commands", json={"data": "x"*300000}).status_code == 413
 
 
-def test_claim_bound_to_exact_slice(batch, local, monkeypatch):
-    client, root = local
+def test_claim_bound_to_exact_slice(batch, supervised_worker, monkeypatch):
+    client, root = supervised_worker
     task = claim(batch, client)
     task["task"].update(task_id=2, first_frame=24, destination="clip-02.y4m")
     monkeypatch.setattr(clips, "extract", lambda *a: pytest.fail("launched"))
@@ -135,10 +132,10 @@ def test_claim_bound_to_exact_slice(batch, local, monkeypatch):
     assert batch.preview()["attempts"][0]["state"] == "pending"
 
 
-def test_interrupted_store(batch, local, monkeypatch):
+def test_interrupted_store(batch, supervised_worker, monkeypatch):
     from tus import evidence
 
-    client, root = local
+    client, root = supervised_worker
     task = claim(batch, client)
     preserve = evidence.preserve
 
@@ -175,14 +172,15 @@ def test_supervised_command(batch, tmp_path, monkeypatch):
     assert not (args.home / "tus.sqlite3").exists()
 
 
-def test_owner_save(batch, local, work_page):
-    client, root = local
+def test_owner_save(batch, supervised_worker, work_page):
+    client, root = supervised_worker
     worker.run_one(client, claim(batch, client), root)
     page = work_page
     page.get_by_role("link", name="C1 · Series research").first.click()
     page.get_by_role("link", name="Compute", exact=True).click()
     page.locator("summary").filter(has_text=batch.grant).click()
     page.get_by_role("button", name="clip-01.y4m").click(timeout=3000)
+    page.get_by_text("Verified file hash · ").wait_for(timeout=3000)
     with page.expect_download(timeout=3000) as event:
         page.get_by_role("link", name="Save file").click(timeout=3000)
     assert event.value.path().read_bytes() == batches.synthetic(0, 24)

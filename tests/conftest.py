@@ -464,3 +464,20 @@ def batch(run, monkeypatch, passphrase):
     yield trial
     for client in trial.workers:
         client.close()
+
+
+@pytest.fixture
+def supervised_worker(batch, tmp_path, monkeypatch):
+    """Independent supervised worker with a temporary grant and the batch clock."""
+    from contextlib import closing
+    from tus import worker
+
+    root = tmp_path / "worker"
+    root.mkdir(mode=0o700)
+    monkeypatch.setattr(worker, "utc_now", lambda: batch.now)
+    client = batch.client()
+    with closing(client):
+        host = worker.pair(client, batch.challenge("machine-three"), root)
+        assert host == "machine-three"
+        assert batch.authorize() == 200
+        yield client, root

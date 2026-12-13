@@ -26,8 +26,9 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
-def _dir(path):
-    path.mkdir(mode=0o700, exist_ok=True)
+def _dir(path, *, create=True):
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Private worker directory required.")
@@ -92,15 +93,15 @@ def _send(client, body):
     return client.post("/api/commands", json=body).raise_for_status().json()
 
 
-def _path(root, attempt):
+def _path(root, attempt, *, create_parent=False):
     if not isinstance(attempt, str) or not re.fullmatch("[0-9a-f]{32}", attempt):
         raise ValueError("Invalid attempt.")
-    return _dir(root / "attempts") / attempt
+    return _dir(root / "attempts", create=create_parent) / attempt
 
 
 def deliver(client, root, attempt):
     """Resend only the journaled return, never execute a job from disk."""
-    path = _dir(_path(root, attempt))
+    path = _dir(_path(root, attempt), create=False)
     body = json.loads(_read(path / "return.json", 210000))
     if body["action"] != "job.return" or body["payload"]["attempt"] != attempt:
         raise ValueError("Invalid return record.")
@@ -130,7 +131,7 @@ def run_one(client: httpx.Client, task: dict, work_root: Path) -> dict:
             or json.dumps(spec, sort_keys=True) != json.dumps(expected, sort_keys=True)
             or not now < expiry <= min(now + timedelta(seconds=15), datetime.fromisoformat(task["deadline"]))):
         raise ValueError("Invalid assignment or expired lease.")
-    path = _path(root, task["attempt"])
+    path = _path(root, task["attempt"], create_parent=True)
     path.mkdir(mode=0o700)
     _write(path / "claim.json", task)
     identity = dict(attempt=task["attempt"], grant=task["grant"], host=task["host"])

@@ -76,7 +76,7 @@ export function files(id, manifest, compute = false) {
           : "/api/commissions/" + id + "/evidence/" + file.id);
         const blob = await response.blob();
         if (!panel.isConnected) return;
-        panel.replaceChildren(node("small", "Verified · " + file.sha256));
+        panel.replaceChildren(node("small", (compute ? "Verified file hash · " : "Verified · ") + file.sha256));
         try {
           await inlineFile(panel, file.name, blob);
         } catch {
