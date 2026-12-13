@@ -166,3 +166,20 @@ def test_revision_and_comparison(ready, work_page):
     expect(p.get_by_role("heading", name="Revision 2 · main")).to_be_visible()
     p.locator("summary").filter(has_text="decision.return").click()
     expect(p.get_by_role("heading", name="Revision 1 · main")).to_be_visible()
+
+
+def test_replacement_retires_requested_change(ready, work_page):
+    assert ready.send("decision.return", change="Show the range").is_success
+    p = work_page
+    open_trial(p)
+    expect(p.get_by_text("Requested change · Show the range")).to_be_visible()
+    p.get_by_text("Brief, inputs and limits", exact=True).click()
+    p.get_by_text("Revise entire brief", exact=True).click()
+    p.get_by_label("Owner brief").fill("Test another premise")
+    button(p, "Replace brief").click()
+    button(p, "Confirm replacement").click()
+    expect(p.locator("#notice")).to_contain_text("commission.revise")
+    expect(p.get_by_text("Test another premise", exact=True).first).to_be_visible()
+    expect(p.get_by_text("Requested change ·")).to_have_count(0)
+    p.locator("summary").filter(has_text="decision.return").click()
+    expect(p.get_by_text("Show the range", exact=True)).to_be_visible()

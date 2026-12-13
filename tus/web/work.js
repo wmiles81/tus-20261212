@@ -150,7 +150,11 @@ export async function openCommission(id) {
     node("p", node("strong", next[row.status] || "Operator follow-up"), " · " + (row.stop || "Dispatch enabled") +
       " · " + waiting.length + " outstanding stop acknowledgments here"),
     ...waiting.map(a => node("strong", names[a.task] + " / " + a.number + " ")), brief));
-  if (row.decisions.at(-1)?.payload.change) panel.append(node("p", node("strong", "Requested change · "), row.decisions.at(-1).payload.change));
+  const decision = row.decisions.at(-1);
+  const latestBrief = row.history.findLast(event => event.action.startsWith("commission."));
+  if (decision?.action === "decision.return" && decision.version > latestBrief.version) {
+    panel.append(node("p", node("strong", "Requested change · "), decision.payload.change));
+  }
   if (row.candidate) panel.append(node("section", eyebrow("Reviewed recommendation"), submission(id, row.candidate, row.attempts)));
   if (!owner()) panel.append(exchange(row, closed(row)));
   else if (!closed(row)) panel.append(decisions(row));
