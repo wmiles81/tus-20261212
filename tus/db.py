@@ -110,6 +110,37 @@ MIGRATIONS = (
             payload TEXT NOT NULL
         )""",
     ),
+    (
+        "CREATE TABLE dispatch_control (id INTEGER PRIMARY KEY CHECK(id=1), stop_id TEXT)",
+        "INSERT INTO dispatch_control(id) VALUES (1)",
+        """CREATE TABLE attempt (
+            id TEXT PRIMARY KEY, commission_id TEXT NOT NULL, task TEXT NOT NULL,
+            parent_attempt TEXT REFERENCES attempt(id), number INTEGER NOT NULL,
+            reporter TEXT NOT NULL, device TEXT NOT NULL REFERENCES device(id),
+            session TEXT NOT NULL, path TEXT, editor TEXT, recipient TEXT NOT NULL,
+            observed_at TEXT NOT NULL, next_check TEXT NOT NULL,
+            state TEXT NOT NULL, current INTEGER NOT NULL DEFAULT 1,
+            interrupted INTEGER NOT NULL DEFAULT 0, revision INTEGER, inputs TEXT,
+            FOREIGN KEY(commission_id,task) REFERENCES task(commission_id,id),
+            UNIQUE(commission_id,task,number)
+        )""",
+        "CREATE UNIQUE INDEX active_task ON attempt(commission_id,task) WHERE current=1",
+        """CREATE UNIQUE INDEX editor_lock ON attempt(editor)
+           WHERE current=1 AND state NOT IN ('returned','received','reviewed')""",
+        """CREATE TABLE attempt_event (
+            request_id TEXT PRIMARY KEY REFERENCES receipt(request_id) DEFERRABLE INITIALLY DEFERRED,
+            attempt TEXT NOT NULL REFERENCES attempt(id), acting TEXT NOT NULL,
+            observed_at TEXT NOT NULL, late INTEGER NOT NULL
+        )""",
+        """CREATE TABLE evidence (
+            id TEXT PRIMARY KEY, attempt TEXT NOT NULL REFERENCES attempt(id),
+            device TEXT NOT NULL REFERENCES device(id),
+            name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+            request_id TEXT REFERENCES attempt_event(request_id)
+        )""",
+        "CREATE INDEX attempt_events ON attempt_event(attempt)",
+        "CREATE INDEX evidence_lookup ON evidence(request_id)",
+    ),
 )
 
 

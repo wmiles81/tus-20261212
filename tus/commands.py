@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .access import LIVE_ID, OWNER_ACTIONS, OPERATOR_ACTIONS, Principal, access_db, check, scope_for
+from .attempts import attempts_for, current_candidate, record_attempt, stop_info
 from .db import record_audit
 from .directory import SPECIALISTS
 
@@ -76,6 +77,8 @@ def _apply(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
         if current:
             raise HTTPException(409, "Commission exists.")
         return _create(db, target, command["payload"])
+    if action.startswith(("attempt.", "dispatch.")):
+        return record_attempt(db, principal, command)
     raise HTTPException(403, "Unsupported command.")
 
 
@@ -147,4 +150,4 @@ def detail(db, principal, target):
                             FROM history JOIN receipt USING(request_id) WHERE target=? ORDER BY version""", (target,))
     return {**dict(row), "title": brief["project"], "brief": brief, "tasks": [dict(t) for t in tasks],
             "history": [dict(h, payload=json.loads(h["payload"])) for h in history],
-            "attempts": [], "candidate": None}
+            **stop_info(db), "attempts": attempts_for(db, target), "candidate": current_candidate(db, target)}

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, csrf_for, enroll, redeem_pair, require
+from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
 from .directory import directory
 from .db import connect, home_lock, migrate, record_audit
@@ -138,6 +139,31 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             except HTTPException:
                 denied("receipt.lookup", "receipt")
                 raise
+
+    @app.get("/api/agents")
+    def read_agents(request: Request, commission: str | None = None):
+        if commission is not None and not LIVE_ID.fullmatch(commission):
+            raise HTTPException(422, "Invalid commission.")
+        principal = require(request, "read", commission or "desk")
+        with access_db(home) as db:
+            return agents(db, principal, commission)
+
+    @app.post("/api/commissions/{commission_id}/evidence")
+    async def store_file(request: Request, commission_id: str, attempt: str, name: str):
+        target = commission_id if LIVE_ID.fullmatch(commission_id) else "unknown-commission"
+        principal = await run_in_threadpool(require, request, "evidence.upload", target)
+        content = await request.body()
+        return await run_in_threadpool(upload, home, principal, target, attempt, name, content)
+
+    @app.get("/api/commissions/{commission_id}/evidence/{key}")
+    def read_file(request: Request, commission_id: str, key: str):
+        if not LIVE_ID.fullmatch(commission_id):
+            raise HTTPException(404, "Commission unavailable.")
+        principal = require(request, "read", commission_id)
+        with access_db(home) as db:
+            content = download(db, principal, commission_id, key)
+        return Response(content, media_type="application/octet-stream",
+                        headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment"})
 
     @app.get("/api/directory")
     def roster(request: Request):

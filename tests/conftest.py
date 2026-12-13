@@ -219,3 +219,83 @@ def brief():
             "required_checks": ["sources", "forecast"],
         },
     }
+
+
+@pytest.fixture
+def run(owner, operator, brief):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from tus.app import create_app
+
+    class Run:
+        target = "C1"
+
+        def __init__(self):
+            self.owner, self.operator = owner, operator
+            self.home = owner.app.state.home
+            assert owner.post("/api/commands", json=brief).is_success
+
+        def restart(self):
+            self.owner.__exit__(None, None, None)
+            app = create_app(self.home)
+            for role in ("owner", "operator"):
+                old = getattr(self, role)
+                new = TestClient(app, base_url=str(old.base_url), headers=old.headers, cookies=old.cookies)
+                setattr(self, role, new)
+            self.owner.__enter__()
+
+        def read(self):
+            return self.owner.get(f"/api/commissions/{self.target}").json()
+
+        def upload(self, attempt, name, data):
+            return self.operator.post(f"/api/commissions/{self.target}/evidence",
+                                      params={"attempt": attempt, "name": name}, content=data)
+
+        def command(self, action, **payload):
+            row = self.read()
+            request_id = uuid4().hex
+            if action.startswith("attempt."):
+                task = payload.setdefault("task", "chief")
+                now = datetime.now(timezone.utc)
+                payload.setdefault("next_check", (now + timedelta(hours=1)).isoformat())
+                if action == "attempt.intent":
+                    payload.setdefault("session", "test-session")
+                else:
+                    if "attempt" not in payload:
+                        payload["attempt"] = next(a["id"] for a in reversed(row["attempts"]) if a["task"] == task)
+                    if isinstance(payload.get("evidence"), str):
+                        result = self.upload(payload["attempt"], request_id + ".txt", payload["evidence"].encode())
+                        assert result.is_success, result.text
+                        payload["evidence"] = [result.json()["id"]]
+                    if action == "attempt.return":
+                        payload.setdefault("handoff", {"variant": "main", "checks": {"sources": True, "forecast": True},
+                                                       "gaps": [], "usage": "no charge", "dependencies": []})
+            if action == "dispatch.resume":
+                payload.setdefault("stop_id", row["stop_id"])
+            return {"action": action, "target": self.target, "version": row["version"],
+                    "request_id": request_id, "payload": payload}
+
+        def send(self, action, **payload):
+            client = self.operator if action.startswith("attempt.") else self.owner
+            return client.post("/api/commands", json=self.command(action, **payload))
+
+        def start(self, task="chief", **fields):
+            for action, values in [("intent", fields), ("dispatch", {"path": "/root/" + task, "evidence": "dispatch"}),
+                                   ("ack", {"evidence": "ack"})]:
+                result = self.send("attempt." + action, task=task, **values)
+                assert result.is_success, result.text
+
+        def finish(self, task="chief", **fields):
+            for action, values in [("return", fields), ("receipt", {}), ("review", {"review": "checked"})]:
+                result = self.send("attempt." + action, task=task, evidence=action, **values)
+                assert result.is_success, result.text
+
+    trial = Run()
+    try:
+        yield trial
+    finally:
+        if trial.owner is not owner:
+            trial.owner.__exit__(None, None, None)

@@ -2,6 +2,10 @@
 
 import hashlib
 import os
+import re
+import stat
+from contextlib import contextmanager
+from uuid import uuid4
 from pathlib import Path
 
 from .cl01 import CAMERA, LINKED_MEDIA, PROJECT, REPORTS, evidence_metadata, open_original, read_cl01
@@ -156,3 +160,70 @@ def commission_detail(home: Path) -> dict:
     }
     record["read_only"] = True
     return record
+
+
+def _logical(name):
+    return (isinstance(name, str) and 0 < len(name) <= 512
+            and not re.search(r"[\\:\x00-\x1f\ud800-\udfff]", name)
+            and all(part.strip() and part.strip() not in (".", "..") for part in name.split("/")))
+
+
+@contextmanager
+def _store(home, *, create=False):
+    directory = home / "evidence"
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Evidence directory is not private.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def preserve(home: Path, files: dict[str, bytes]) -> list[dict]:
+    """Store once under opaque keys. Logical names never enter a filesystem path."""
+    if not files or not all(_logical(name) and isinstance(data, bytes) and data for name, data in files.items()):
+        raise ValueError("Expected named, nonempty evidence.")
+    manifest = []
+    with _store(home, create=True) as directory:
+        for name, data in files.items():
+            key = uuid4().hex
+            fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(fd)
+            manifest.append({"id": key, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        os.fsync(directory)
+    if verify_manifest(home, manifest):
+        raise ValueError("Could not verify stored evidence.")
+    return manifest
+
+
+def read_preserved(home: Path, item: dict) -> bytes:
+    if not _logical(item["name"]) or not re.fullmatch("[0-9a-f]{32}", item["id"]):
+        raise ValueError("Invalid evidence identifier.")
+    with _store(home) as directory:
+        fd = os.open(item["id"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_size != item["size"]):
+                raise ValueError("Invalid evidence file.")
+            data = stream.read(info.st_size + 1)
+            if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+                raise ValueError("Changed evidence.")
+            return data
+
+
+def verify_manifest(home: Path, manifest: list[dict]) -> list[str]:
+    invalid = []
+    for item in manifest:
+        try:
+            read_preserved(home, item)
+        except (KeyError, OSError, TypeError, ValueError):
+            invalid.append(item.get("name", "unknown"))
+    return invalid
