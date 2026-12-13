@@ -348,3 +348,97 @@ def work_page(page, run, passphrase):
     for paired in _serve_browser(page, run.home, code, lifespan="off"):
         expect(page.locator("#session")).to_be_visible()
         yield paired
+
+
+@pytest.fixture
+def batch(run, monkeypatch, passphrase):
+    """A temporary Coltrane, two independent worker clients and a controlled service clock."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from tus import impact
+    from tus.access import access_db
+
+    class Batch:
+        now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+        home = run.home
+        owner = run.owner
+        target = run.target
+        version = 1
+
+        def advance(self, seconds):
+            self.now += timedelta(seconds=seconds)
+
+        def preview(self):
+            response = self.owner.get("/api/compute/" + self.target)
+            assert response.is_success, response.text
+            return response.json()
+
+        def body(self, action, **payload):
+            return dict(action=action, request_id=uuid4().hex, target=self.target, version=self.version,
+                        payload=payload)
+
+        def confirm(self, command):
+            proof = self.owner.post("/api/confirm", json=dict(command=command, passphrase=passphrase))
+            assert proof.is_success, proof.text
+            return self.owner.post("/api/commands", json=command)
+
+        def challenge(self, machine):
+            command = self.body("worker.enroll", machine=machine, profile=self.preview()["profile"])
+            response = self.confirm(command)
+            assert response.is_success, response.text
+            return response.json()["code"]
+
+        def client(self):
+            return TestClient(self.owner.app, base_url=str(self.owner.base_url),
+                              headers={"Origin": self.owner.headers["Origin"]})
+
+        def pair(self, machine):
+            from tus.batches import sample_digest
+            client = self.client()
+            code = self.challenge(machine)
+            data = dict(code=code, profile=self.preview()["profile"], sample_sha256=sample_digest(code))
+            response = client.post("/api/worker/pair", json=data)
+            assert response.is_success, response.text
+            assert client.post("/api/worker/pair", json=data).status_code == 403
+            client.headers["Authorization"] = "Bearer " + response.json()["token"]
+            return client
+
+        def authorize(self, **changes):
+            self.manifest = {**self.preview()["manifest"], **changes}
+            command = self.body("batch.authorize", **self.manifest)
+            result = self.confirm(command)
+            if result.is_success:
+                self.grant = command["request_id"]
+            return result.status_code
+
+        def claim_body(self, task, **extra):
+            return self.body("job.claim", grant=self.grant, task_id=task, **extra)
+
+        def claim(self, task, worker=0, **extra):
+            return self.workers[worker].post("/api/commands", json=self.claim_body(task, **extra)).status_code
+
+        def race_claim(self, task):
+            with ThreadPoolExecutor(2) as pool:
+                return list(pool.map(lambda worker: self.claim(task, worker), (0, 1)))
+
+        def restart(self):
+            run.restart()
+            self.owner = run.owner
+            for index, old in enumerate(self.workers):
+                self.workers[index] = self.client()
+                self.workers[index].headers.update(old.headers)
+                old.close()
+
+        def reservations(self, task):
+            with access_db(self.home) as db:
+                return db.execute("SELECT count(*) FROM compute_attempt WHERE grant_id=? AND task_id=?",
+                                  (self.grant, task)).fetchone()[0]
+
+    trial = Batch()
+    monkeypatch.setattr(impact, "utc_now", lambda: trial.now)
+    trial.workers = [trial.pair("machine-one"), trial.pair("machine-two")]
+    yield trial
+    for client in trial.workers:
+        client.close()

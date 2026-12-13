@@ -18,7 +18,7 @@ MACHINE_ID = re.compile(r"machine-[A-Za-z0-9_-]{1,32}")
 DEVICE_ACTIONS = {"device.revoke", "machine.lost"}
 
 
-CONFIRMED = DEVICE_ACTIONS | {"device.set", "delegation.set", "appointment.set", "budget.set", "release.authorize"}
+CONFIRMED = access.COMPUTE_OWNER | DEVICE_ACTIONS | {"device.set", "delegation.set", "appointment.set", "budget.set", "release.authorize"}
 
 
 def session_view(db: sqlite3.Connection, principal: Principal) -> dict:

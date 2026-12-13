@@ -304,6 +304,17 @@ export async function routeWork(target, rows, historical, created) {
   nav.append(button("Refresh", () => location.reload()));
   const project = rows.find(r => r.id === target);
   const scope = rows.find(r => "agents/" + r.id === target);
+  if (can("batch.authorize")) {
+    if (project) nav.append(link("compute/" + project.id, "Compute"));
+    const trialRow = rows.find(row => "compute/" + row.id === target);
+    if (trialRow) {
+      nav.append(projectLink(trialRow));
+      const panel = node("section", node("h1", "Compute · " + trialRow.id + " · " + trialRow.title));
+      workspace.append(panel);
+      const {compute} = await import("./compute.js");
+      return compute(panel, trialRow);
+    }
+  }
   if (project) return openCommission(target, rows);
   if (scope || target === "agents") {
     document.title = "Agents · TUS";

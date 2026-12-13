@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import impact
+from . import batches, impact
 from .access import SERVICE_ACTIONS, LIVE_ID, OWNER_ACTIONS, OPERATOR_ACTIONS, Principal, access_db, check, scope_for
 from .attempts import CLOSED, attempts_for, interrupt, record_attempt, retire, stop_info
 from .db import record_audit
@@ -87,7 +87,12 @@ def receipt(db, principal, request_id):
     row = db.execute("SELECT * FROM receipt WHERE request_id=? AND actor=? AND device=?",
                      (request_id, principal.actor, principal.device)).fetchone()
     if not row:
-        raise HTTPException(404, "Receipt unavailable.")
+        saved = db.execute("SELECT * FROM compute_receipt WHERE request_id=? AND actor=? AND device=?",
+                           (request_id, principal.actor, principal.device)).fetchone()
+        if not saved:
+            raise HTTPException(404, "Receipt unavailable.")
+        check(db, principal, saved["action"], saved["target"])
+        return json.loads(saved["result"])
     check(db, principal, row["action"] if row["action"] in DEVICE_ACTIONS | MANAGED else "read", row["target"])
     return _receipt(row)
 
@@ -101,7 +106,8 @@ def _apply(db: sqlite3.Connection, principal: Principal, command: dict) -> str:
         if action == "dispatch.resume":
             if not db.execute("SELECT 1 FROM owner WHERE verifier IS NOT NULL").fetchone():
                 raise HTTPException(409, "Set a new confirmation passphrase before resuming.")
-            if db.execute("SELECT 1 FROM attempt WHERE current=1 AND interrupted=1").fetchone():
+            if db.execute("""SELECT 1 FROM attempt WHERE current=1 AND interrupted=1
+                             UNION ALL SELECT 1 FROM compute_attempt WHERE reserved=1""").fetchone():
                 raise HTTPException(409, "Reconcile interrupted attempts before resuming.")
             db.execute("UPDATE recovery_state SET pending=0")
         elif action not in ("dispatch.stop", "attempt.reconcile", "commission.create"):
@@ -136,7 +142,7 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
         ):
             raise HTTPException(422, "Invalid command.")
         audit.update(request_id=request_id, revision=str(version))
-        if action in OWNER_ACTIONS | OPERATOR_ACTIONS:
+        if action in OWNER_ACTIONS | OPERATOR_ACTIONS | batches.ACTIONS:
             audit_action = action
         pattern = {"device.revoke": DEVICE_ID, "machine.lost": MACHINE_ID,
                    "appointment.set": re.compile(r"resident-[a-z-]{1,36}"),
@@ -155,6 +161,11 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                 if (prior["actor"], prior["device"], prior["digest"]) != (principal.actor, principal.device, digest):
                     raise HTTPException(409, "Request ID already used.")
                 return _receipt(prior)
+            saved = db.execute("SELECT * FROM compute_receipt WHERE request_id=?", (request_id,)).fetchone()
+            if saved:
+                if (saved["actor"], saved["device"], saved["digest"]) != (principal.actor, principal.device, digest):
+                    raise HTTPException(409, "Request ID already used.")
+                return json.loads(saved["result"])
             started = False
             sensitive = action in CONFIRMED
             try:
@@ -162,6 +173,17 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                     consume(db, principal, digest)
                 db.execute("SAVEPOINT mutation")
                 started = True
+                if action in batches.ACTIONS:
+                    result = batches.apply(db, principal, command)
+                    code = result.pop("code", None)
+                    result.update(action=action, target=target, request_id=request_id, version=version)
+                    db.execute("""INSERT INTO compute_receipt(request_id,actor,device,digest,target,action,at,payload,result)
+                                  VALUES (?,?,?,?,?,?,?,?,?)""",
+                               (request_id, principal.actor, principal.device, digest, target, action,
+                                impact.utc_now().isoformat(), canonical(command["payload"]), canonical(result)))
+                    check(db, principal, action, target)
+                    record_audit(db, action, target, "granted", grant=principal.role, **audit)
+                    return dict(result, code=code) if code else result
                 if action in DEVICE_ACTIONS:
                     status = administer(db, principal, command)
                 elif action in MANAGED:

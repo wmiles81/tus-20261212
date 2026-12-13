@@ -112,6 +112,7 @@ def download(db, principal, target, key):
 
 
 def interrupt(db: sqlite3.Connection, commission: str | None) -> None:
+    db.execute("UPDATE compute_grant SET revoked=1 WHERE ? IS NULL OR commission_id=?", (commission, commission))
     # Retain current reservations until the operator confirms termination.
     db.execute("""UPDATE attempt SET interrupted=1 WHERE current=1
                   AND state IN ('dispatch pending','dispatched','working','blocked','returned','received')

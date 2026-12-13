@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from . import batches
 from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, check, csrf_for, enroll, redeem_pair, require, scope_for
 from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
@@ -133,7 +134,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/{module}.js")
     def script(module: str):
-        if module not in {"main", "work", "agents", "operator", "management", "impact", "resume"}:
+        if module not in {"main", "work", "agents", "operator", "management", "impact", "resume", "compute"}:
             raise HTTPException(404, "Unknown module.")
         return FileResponse(web / f"{module}.js", media_type="text/javascript")
 
@@ -184,14 +185,31 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         principal = require(request, "enroll", "device")
         return {"code": enroll(home, principal, body)}
 
+    @app.post("/api/worker/pair")
+    def pair_worker(request: Request, body: dict):
+        if request.state.private_origin or request.cookies or "Authorization" in request.headers:
+            raise HTTPException(403, "Use an independent local worker.")
+        return batches.pair(home, body)
+
+    @app.get("/api/compute/{target}")
+    def compute(request: Request, target: str):
+        if not LIVE_ID.fullmatch(target):
+            raise HTTPException(403, "Invalid commission.")
+        principal = require(request, "batch.authorize", target)
+        with audited_read(principal, target, "batch.authorize") as db:
+            db.execute("BEGIN")
+            return batches.preview(db, principal, target)
+
     @app.post("/api/commands")
     def command(request: Request, body: dict):
-        principal = require(request, "read", "commands")
+        principal = (batches.authenticate(request) if "Authorization" in request.headers
+                     else require(request, "read", "commands"))
         return submit(home, principal, body)
 
     @app.get("/api/receipts/{request_id}")
     def read_receipt(request: Request, request_id: str):
-        principal = require(request, "read", "receipt")
+        principal = (batches.authenticate(request) if "Authorization" in request.headers
+                     else require(request, "read", "receipt"))
         with audited_read(principal, "receipt", "receipt.lookup") as db:
             return receipt(db, principal, request_id)
 

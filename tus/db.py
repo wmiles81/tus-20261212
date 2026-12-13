@@ -193,6 +193,35 @@ MIGRATIONS = (
     ),
     ("""CREATE INDEX service_events ON receipt(target,version)
         WHERE action IN ('service.record','service.check','service.link')""",),
+    (
+        """CREATE TABLE compute_host (
+            machine TEXT PRIMARY KEY REFERENCES machine(id), profile TEXT NOT NULL,
+            issuer TEXT NOT NULL REFERENCES device(id), issuer_version INTEGER NOT NULL,
+            challenge TEXT UNIQUE, expires TEXT NOT NULL, credential TEXT UNIQUE,
+            last_contact TEXT, paused INTEGER NOT NULL DEFAULT 0
+        )""",
+        """CREATE TABLE compute_receipt (
+            request_id TEXT PRIMARY KEY, actor TEXT NOT NULL, device TEXT NOT NULL,
+            digest TEXT NOT NULL, target TEXT NOT NULL REFERENCES commission(id),
+            action TEXT NOT NULL, at TEXT NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL
+        )""",
+        """CREATE TABLE compute_grant (
+            id TEXT PRIMARY KEY REFERENCES compute_receipt(request_id) DEFERRABLE INITIALLY DEFERRED,
+            commission_id TEXT NOT NULL REFERENCES commission(id), manifest TEXT NOT NULL,
+            revoked INTEGER NOT NULL DEFAULT 0
+        )""",
+        """CREATE UNIQUE INDEX current_grant ON compute_grant(commission_id) WHERE revoked=0""",
+        """CREATE TABLE compute_attempt (
+            id TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES compute_grant(id),
+            task_id INTEGER NOT NULL CHECK(task_id BETWEEN 1 AND 12),
+            host TEXT NOT NULL REFERENCES compute_host(machine), number INTEGER NOT NULL CHECK(number=1),
+            state TEXT NOT NULL, claimed_at TEXT NOT NULL, lease_expiry TEXT NOT NULL,
+            reserved_cpu INTEGER NOT NULL, reserved_bytes INTEGER NOT NULL,
+            reserved_cost INTEGER NOT NULL CHECK(reserved_cost=0),
+            reserved INTEGER NOT NULL DEFAULT 1, UNIQUE(grant_id,task_id)
+        )""",
+        "CREATE UNIQUE INDEX compute_slot ON compute_attempt(host) WHERE reserved=1",
+    ),
 )
 
 

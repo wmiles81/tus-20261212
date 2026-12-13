@@ -124,7 +124,9 @@ def _session_digest(cookie: str, proof: str, origin: str | None = None) -> str:
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
 ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost", "delegation.set", "appointment.set"}
 SERVICE_ACTIONS = {"service.record", "service.check", "service.link"}
-OWNER_ACTIONS = ADMIN | SERVICE_ACTIONS | {
+COMPUTE_OWNER = {"worker.enroll", "batch.authorize"}
+WORKER_ACTIONS = {"job.claim"}
+OWNER_ACTIONS = COMPUTE_OWNER | ADMIN | SERVICE_ACTIONS | {
     "management", "budget.set", "pitch.pass", "release.authorize", "read", "commission.create", "commission.revise",
     "dispatch.stop", "dispatch.resume", "decision.accept", "decision.return", "decision.defer", "decision.cancel",
 }
@@ -270,7 +272,7 @@ ROLE_ACTIONS = {
     "observer": {"read"},
     "inspector-general": {"read", "oversight.report"},
 }
-MANAGEMENT = ADMIN | SERVICE_ACTIONS | {"management", "budget.set", "pitch.pass", "release.authorize"}
+MANAGEMENT = COMPUTE_OWNER | ADMIN | SERVICE_ACTIONS | {"management", "budget.set", "pitch.pass", "release.authorize"}
 GLOBAL = MANAGEMENT | {"commission.create", "dispatch.stop", "dispatch.resume"}
 
 
@@ -319,6 +321,13 @@ def scope_for(db: sqlite3.Connection, principal: Principal) -> list[str] | None:
 def check(db: sqlite3.Connection, principal: Principal, action: str, target: str) -> None:
     from .devices import MACHINE_ID, DEVICE_ID
 
+    if principal.role == "worker":
+        host = db.execute("""SELECT 1 FROM compute_host h JOIN machine m ON m.id=h.machine
+                             WHERE h.machine=? AND h.credential IS NOT NULL AND m.lost_at IS NULL""",
+                          (principal.device,)).fetchone()
+        if host and principal.actor == principal.device and action in WORKER_ACTIONS and LIVE_ID.fullmatch(target):
+            return
+        raise HTTPException(403, "Worker access denied.")
     actions, scope = permissions(db, principal)
     if action not in actions:
         raise HTTPException(403, "Action denied.")

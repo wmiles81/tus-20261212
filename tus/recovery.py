@@ -95,6 +95,7 @@ def _copy_evidence(source, destination, items):
 
 
 def _suspend(db):
+    db.execute("UPDATE compute_host SET credential=NULL, challenge=NULL")
     db.execute("DELETE FROM pair_challenge")
     db.execute("DELETE FROM confirmation")
     db.execute("DELETE FROM role_grant")
@@ -172,7 +173,8 @@ def _unpack(backup, stage):
         _copy_evidence(backup, stage, manifest["evidence"])
         _suspend(db)
         record_audit(db, "restore", "registry", "granted", grant="local-terminal")
-        return [r[0] for r in db.execute("SELECT id FROM attempt WHERE current=1 AND interrupted=1")]
+        return [r[0] for r in db.execute("""SELECT id FROM attempt WHERE current=1 AND interrupted=1
+                                         UNION ALL SELECT id FROM compute_attempt WHERE reserved=1""")]
 
 
 def restore(backup: Path, fresh_home: Path) -> dict:
