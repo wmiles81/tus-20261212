@@ -1,43 +1,38 @@
 # TUS · Village People
 
-## File organization
+**[Start here · TUS organizational directory](Commons/Directory.md)** · **[View both diagrams](Commons/Diagrams.md)**
 
-```text
-tus-20261212/
-├── README.md
-├── Illustrations/
-│   ├── TUS-The-Creative-County_v1.png
-│   ├── TUS-The-Creative-County_v1-prompt.md
-│   ├── TUS-Happy-Hour-at-The-Last-Straw_v1.png
-│   └── TUS-Happy-Hour-at-The-Last-Straw_v1-prompt.md
-├── Last-Light/
-│   ├── Last-Light_Studio-Benchmarks_v1.md
-│   └── Des-and-Beth/
-│       ├── Last-Light_Des-and-Beth_v1.fcproj
-│       ├── Last-Light_Des-and-Beth_Production-Study_v1.md
-│       ├── Last-Light_Des-and-Beth_Shot-Log_v1.csv
-│       ├── FilmCraft-Reference_v1/
-│       │   └── Des-and-Beth_Study_v1.mp4
-│       └── FilmCraft Previews/
-│           └── Last-Light_Des-and-Beth_v1/
-└── sessions/
-    ├── README.md
-    ├── 2026-12-13_tus-village-people-conversation_v1.md
-    ├── 2026-12-13_tus-village-people-conversation_v1_tools.csv
-    ├── 2026-12-13_tus-village-people-conversation_v1_manifest.json
-    ├── 2026-12-13_tus-village-people-conversation_v1_SHA256SUMS.txt
-    └── archive/
-        └── 2026-12-13_before-folder-move_v1.zip
-```
+The Creative County brings independent creative businesses together under one Owner. The directory shows who handles each request, how the businesses share services and which decisions remain open.
+
+**[TUS application design](docs/superpowers/specs/2026-12-13-tus-design.md)** covers the Mac, browser and mobile apps, private access to Coltrane and limits on work between visits. The [system architecture](Commons/Architecture.md) details the Executive Desk, shared records and a cross-division trial with real subagents. [Open the installed Mac app or browser Desk](docs/first-release.md) and see [the six implemented plans and open acceptance checks](docs/superpowers/plans/README.md).
+
+| Working design | Where to look |
+| --- | --- |
+| [Corporate charter](Commons/Charter.md) | Authority, delegation, decision rights and release approval |
+| [Shared services](Commons/Services.md) | The Commons, service commitments and escalation |
+| [Operating divisions](Commons/Divisions.md) | Mandates, department leads, dependencies and tools |
+| [Residents](Commons/Residents.md) | Identity, professional assignments and work history |
+| [County life](Commons/County.md) | Communities, relationships and the cost of activity between visits |
+
+## Discovery · Market analytics
+
+Discovery’s Amazon book research tools include the **KDSPY browser extension**. On 13 December 2026, we confirmed installation in Chrome. A live analytics query remains unverified. When comparing titles or assessing demand, record the marketplace, search term or category, and date alongside the results. Label KDSPY sales figures as estimates.
+
+## Studio responsibilities
+
+TUS includes two distinct studios. The **major studio** handles full productions, including films, series and adaptations. **Last Light Studios** makes trailers only. For example, a book adaptation goes to the major studio. Its trailer can be commissioned separately from Last Light.
+
+The major studio’s name and the reporting relationship between the studios remain open. Earlier Last Light studies include techniques useful to both studios. The Claire and Lucy test demonstrates trailer work and leaves the major studio’s production capabilities to be assessed separately.
 
 ## Illustrations
 
 | Concept | Artwork | Prompt |
 | --- | --- | --- |
-| The Creative County | [View map](Illustrations/TUS-The-Creative-County_v1.png) | [Read prompt](Illustrations/TUS-The-Creative-County_v1-prompt.md) |
+| The Creative County · Current map | [View v2](Illustrations/TUS-The-Creative-County_v2.png) | [Read prompt](Illustrations/TUS-The-Creative-County_v2-prompt.md) |
+| The Creative County · Earlier concept | [View v1](Illustrations/TUS-The-Creative-County_v1.png) | [Read prompt](Illustrations/TUS-The-Creative-County_v1-prompt.md) |
 | Happy Hour at The Last Straw | [View scene](Illustrations/TUS-Happy-Hour-at-The-Last-Straw_v1.png) | [Read prompt](Illustrations/TUS-Happy-Hour-at-The-Last-Straw_v1-prompt.md) |
 
-## Last Light Studios
+## Last Light Studios · Trailers
 
 [Studio benchmarks](Last-Light/Last-Light_Studio-Benchmarks_v1.md)
 
@@ -53,6 +48,6 @@ In FilmCraft, use **File → Open** to open the project in **Last-Light/Des-and-
 
 **13 December 2026 · Coltrane.** [Lamp House subagent work](Last-Light/Claire-and-Lucy/README.md) · [FAtiMA memory experiment](Last-Light/Lamp-House-Pilot/README.md) · [Coltrane handoff](sessions/2026-12-13_tus-coltrane-handoff_v1/START-HERE.md) · [Conversation](sessions/2026-12-13_tus-coltrane-handoff_v1/CONVERSATION.md)
 
-[Read the conversation](sessions/2026-12-13_tus-village-people-conversation_v1.md) · [Session index and checksums](sessions/README.md)
+[Read the conversation](sessions/2026-12-13_tus-village-people-conversation_v1.md) · [Session index and checksums](sessions/README.md) · [Retrospective](sessions/2026-12-13_tus-lessons-learned_v1.md)
 
 The [recovery archive](sessions/archive/2026-12-13_before-folder-move_v1.zip) contains the original session files, studio documents, FilmCraft project, and a map of the move. The images and video remain in their working folders.
