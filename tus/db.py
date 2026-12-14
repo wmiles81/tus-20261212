@@ -231,6 +231,10 @@ MIGRATIONS = (
             usage TEXT NOT NULL, reason TEXT
         )""",
     ),
+    ("""CREATE TABLE compute_exclusion (
+        grant_id TEXT REFERENCES compute_grant(id), host TEXT REFERENCES compute_host(machine),
+        PRIMARY KEY(grant_id,host)
+    )""",),
 )
 
 

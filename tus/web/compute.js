@@ -1,5 +1,5 @@
 import {files} from "./agents.js";
-import {api, command, field, form, group, node} from "./main.js";
+import {api, button, command, field, form, group, node} from "./main.js";
 
 function confirmation(row, action, label, payload, ...fields) {
   return form(label, (data, element) => {
@@ -10,13 +10,35 @@ function confirmation(row, action, label, payload, ...fields) {
 
 const details = value => node("pre", JSON.stringify(value, null, 2));
 
+function accounting(row, a) {
+  if (!a.reserved) return "";
+  const attempt = a.id;
+  const usage = a.usage ? JSON.parse(a.usage) : {};
+  return group("Interruption and accounting",
+    ...(!["held", "stop requested"].includes(a.state) ? [
+      confirmation(row, "job.cancel", "Request cancellation", () => ({attempt}))] : []),
+    node("p", "Cancel active or unknown work first. Check process.json, all saved files and usage on the worker. " +
+      "Deliver any recorded return first. If evidence is uncertain, leave capacity reserved."),
+    node("p", a.sha256 ? "Stored SHA-256 · " + a.sha256 : "No file received"),
+    confirmation(row, "job.reconcile", "Release reservation", data => ({attempt, evidence: {
+      terminated: data.has("terminated"), process: data.get("process"), files: a.sha256 ? [a.sha256] : [],
+      usage: {cpu_ns: Number(data.get("cpu")), memory_bytes: Number(data.get("memory")), cost: 0, paid_calls: 0}
+    }}), field("Process receipt reference and file checks", "process"),
+    field("Measured CPU nanoseconds", "cpu", usage.cpu_ns ?? "", "number"),
+    field("Peak memory in bytes", "memory", usage.memory_bytes ?? "", "number"),
+    field("I verified termination or no launch, all files, zero cost and zero paid calls", "terminated", false, "checkbox")));
+}
+
 export async function compute(panel, row) {
-  const {profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
+  const {stop_id, profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
   if (!panel.isConnected) return;
   document.title = "Compute · " + row.id + " · TUS";
   row = {...row, version: manifest.version};
   panel.append(node("p", "Supervised local test only. A grant permits twelve synthetic clips. It does not launch a worker."),
-    node("h2", "Worker capacity"));
+    stop_id ? group("Dispatch stopped", node("p", "Resume requires fresh grants for further work."),
+      button("Resume dispatch", () => command(row, "dispatch.resume", {stop_id}, [], {stay: true}), true))
+      : button("Emergency stop all dispatch", () => command(row, "dispatch.stop", {}, [], {stay: true}), true),
+    node("h2", "Worker capacity"), node("p", "Refresh to check contact. To pause locally, run python -m tus worker pause " + row.id));
   for (const h of hosts) {
     panel.append(node("p", h.machine + " · " + (h.reason || h.available + " of 1 slots free") +
       " · Last contact " + (h.last_contact || "unknown") +
@@ -32,16 +54,27 @@ export async function compute(panel, row) {
   } else {
     panel.append(node("p", "No additional registered machines are available for pairing."));
   }
+  for (const h of hosts) {
+    if (h.reason === "lost") continue;
+    const machine = h.machine;
+    const paused = h.reason === "paused";
+    panel.append(group("Controls for " + machine,
+      node("p", "Applies across commissions. A terminal pause also requires worker resume-local on that Mac."),
+      confirmation(row, paused ? "worker.resume" : "worker.pause", paused ? "Resume worker" : "Pause worker", () => ({machine})),
+      confirmation(row, "worker.revoke", "Revoke worker enrollment", () => ({machine}))));
+  }
   if (grants.length) panel.append(node("h2", "Grant history"));
   for (const grant of grants) {
     panel.append(group(grant.id + " · " + (grant.revoked ? "revoked" : "deadline " + grant.manifest.deadline),
       node("p", "Commission revision " + grant.manifest.version),
+      grant.revoked ? "" : confirmation(row, "batch.revoke", "Revoke grant", () => ({grant: grant.id})),
       ...attempts.filter(a => a.grant_id === grant.id).map(a => node("div",
         "Task " + a.task_id + " · " + a.host + " · " + a.state + " · Attempt " + a.id +
         (a.reason ? " · " + a.reason : ""),
-        a.file_id ? files(row.id, [{...a, id: a.file_id}], true) : "")),
+        a.file_id ? files(row.id, [{...a, id: a.file_id}], true) : "", accounting(row, a))),
       details(grant.manifest)));
   }
+  if (stop_id) return;
   if (!manifest.hosts.length) {
     panel.append(node("p", "Pair and verify a local worker to review a new grant."));
     return;

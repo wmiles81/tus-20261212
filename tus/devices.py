@@ -68,6 +68,9 @@ def administer(db, principal, command):
                                 WHERE id=? AND version=? AND lost_at IS NULL""", (now, target, version))
         if not updated.rowcount:
             raise HTTPException(409, "Machine unavailable or changed.")
+        from .leases import revoke_host
+        if db.execute("SELECT 1 FROM compute_host WHERE machine=?", (target,)).fetchone():
+            revoke_host(db, target)
         db.execute("DELETE FROM pair_challenge WHERE machine=?", (target,))
         for row in db.execute("SELECT id FROM device WHERE machine=?", (target,)).fetchall():
             revoke(db, row["id"], now)

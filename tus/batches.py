@@ -11,15 +11,15 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import access, evidence, impact
+from . import access, evidence, impact, leases
 from .access import Principal, access_db, check
 from .attempts import CLOSED, stop_info
+from .clips import HEADER
 from .db import record_audit
 from .devices import MACHINE_ID, command_digest, machine_available
 
 
 ACTIONS = access.COMPUTE_OWNER | access.WORKER_ACTIONS
-HEADER = b"YUV4MPEG2 W64 H64 F24:1 Ip A1:1 C420jpeg\n"
 PROFILE = {
     "operation": "extract", "tool": "tus-y4m", "version": "1",
     "input_root": "inputs", "output_root": "attempts", "models": [],
@@ -62,6 +62,8 @@ def enroll(db, principal, command):
              and command_digest(data) == command_digest(dict(machine=host, profile=PROFILE)))
     _require(machine_available(db, host) and db.execute(
         "SELECT 1 FROM device WHERE machine=?", (host,)).fetchone(), "Choose a registered machine.")
+    _require(not db.execute("SELECT 1 FROM compute_attempt WHERE host=? AND reserved=1",
+                            (host,)).fetchone(), "Reconcile this host before pairing again.", 409)
     now = impact.utc_now()
     code = access._token()
     saved = db.execute("""INSERT INTO compute_host(machine,profile,issuer,issuer_version,challenge,expires)
@@ -110,7 +112,7 @@ def authenticate(request):
             row = db.execute("SELECT machine FROM compute_host WHERE credential=?",
                              (access._digest(match[1]),)).fetchone()
             if row and machine_available(db, row[0]):
-                return Principal(row[0], "worker", row[0])
+                return Principal(row[0], "worker", row[0], credential=access._digest(match[1]))
         record_audit(db, "worker.auth", "worker", "denied")
     raise HTTPException(403, "Worker access denied.")
 
@@ -127,7 +129,8 @@ def hosts(db):
         elif row["paused"]:
             reason = "paused"
         yield dict(machine=row["machine"], reason=reason, available=int(not reason and not row["id"]),
-                   last_contact=row["last_contact"], task_id=row["task_id"], state=row["state"],
+                   last_contact=row["last_contact"], task_id=row["task_id"],
+                   state=leases.visible(row["state"], impact.utc_now(), row["last_contact"], row["lease_expiry"]),
                    lease_expiry=row["lease_expiry"])
 
 
@@ -152,11 +155,18 @@ def preview(db, principal, target):
                                               JOIN compute_grant g ON g.id=a.grant_id
                                               LEFT JOIN compute_output o ON a.id=o.attempt
                                               WHERE g.commission_id=? ORDER BY a.rowid DESC""", (target,))]
+    contacts = {h["machine"]: h["last_contact"] for h in machines}
+    for attempt in attempts:
+        if attempt["reserved"]:
+            attempt["state"] = leases.visible(attempt["state"], impact.utc_now(),
+                                              contacts[attempt["host"]], attempt["lease_expiry"])
     registered = [dict(m) for m in db.execute("""
         SELECT m.id,group_concat(DISTINCT d.label) AS labels FROM machine m JOIN device d ON d.machine=m.id
         LEFT JOIN compute_host h ON h.machine=m.id
-        WHERE m.lost_at IS NULL AND h.credential IS NULL GROUP BY m.id ORDER BY m.id""")]
-    return dict(profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
+        WHERE m.lost_at IS NULL AND h.credential IS NULL
+        AND NOT EXISTS (SELECT 1 FROM compute_attempt a WHERE a.host=m.id AND a.reserved=1)
+        GROUP BY m.id ORDER BY m.id""")]
+    return dict(**stop_info(db), profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
                 manifest=manifest(principal, target, row["version"], verified, deadline))
 
 
@@ -197,8 +207,9 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
     _require(host in grant["hosts"] and grant["version"] == command["version"]
              and grant["issuer"] == access.OWNER and grant["profile"] == PROFILE
              and grant["source"] == SOURCE and grant["settings"] == SETTINGS)
-    expiry = min(now + timedelta(seconds=15), datetime.fromisoformat(grant["deadline"]),
-                 now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1))
+    _require(not db.execute("SELECT 1 FROM compute_exclusion WHERE grant_id=? AND host=?",
+                            (row["id"], host)).fetchone())
+    expiry = leases.limit(now, grant)
     _require(now < expiry)
     machine = next(h for h in hosts(db) if h["machine"] == host)
     _require(not machine["reason"])
@@ -245,7 +256,8 @@ def _assignment(db, principal, command):
 def _current(db, row, now):
     return (not row["revoked"] and now < datetime.fromisoformat(row["lease_expiry"])
             and now < datetime.fromisoformat(json.loads(row["manifest"])["deadline"])
-            and any(h["machine"] == row["host"] and not h["reason"] for h in hosts(db)))
+            and any(h["machine"] == row["host"] and not h["reason"] and h["state"] != "unknown"
+                    for h in hosts(db)))
 
 
 def _update(db, row, state, now, *, release):
@@ -268,7 +280,8 @@ def _start(db, principal, command):
     _require(receipt and json.loads(receipt[0])["attempt"] == row["id"]
              and hashlib.sha256(receipt[0].encode()).hexdigest() == data["digest"])
     db.execute("UPDATE compute_attempt SET started_at=? WHERE id=?", (now.isoformat(), row["id"]))
-    return _update(db, row, "running", now, release=False)
+    return dict(_update(db, row, "running", now, release=False), issued=now.isoformat(),
+                lease_expiry=row["lease_expiry"])
 
 
 def _jobs(home):
@@ -312,9 +325,7 @@ def _return(db, principal, command, home):
     _require(row["started_at"] and set(p) == {
         "host", "grant", "attempt", "tool", "version", "started", "finished", "usage", "checks", "file", "data"})
     usage = p["usage"]
-    _require(isinstance(usage, dict) and set(usage) == {"cpu_ns", "memory_bytes", "paid_calls", "cost"}
-             and all(type(v) is int and 0 <= v < 2**63 for v in usage.values())
-             and usage["paid_calls"] == usage["cost"] == 0)
+    _require(leases.valid_usage(usage))
     _require(isinstance(p["data"], str) and len(p["data"]) <= 4 * ((LIMITS["output_bytes"] + 2) // 3))
     try:
         content = base64.b64decode(p["data"], validate=True)
@@ -350,11 +361,62 @@ def _return(db, principal, command, home):
     return dict(_update(db, row, state, now, release=not reason), file=item, reason=reason)
 
 
+def _heartbeat(db, principal, command):
+    row = _assignment(db, principal, command)
+    now = impact.utc_now()
+    _require(set(command["payload"]) == {"attempt", "host", "grant"}
+             and row["state"] == "running" and _current(db, row, now))
+    if command["action"] == "job.check":
+        return dict(status="running", attempt=row["id"])
+    end = leases.limit(now, json.loads(row["manifest"])).isoformat()
+    db.execute("UPDATE compute_attempt SET lease_expiry=? WHERE id=?", (end, row["id"]))
+    return dict(_update(db, row, "running", now, release=False), issued=now.isoformat(), lease_expiry=end)
+
+
+def _control(db, principal, command):
+    action, target, data = command["action"], command["target"], command["payload"]
+    _require(db.execute("SELECT 1 FROM commission WHERE id=?", (target,)).fetchone())
+    if action in ("worker.pause", "worker.resume", "worker.revoke", "job.pause"):
+        host = data.get("machine")
+        _require(set(data) == {"machine"} and isinstance(host, str)
+                 and (action != "job.pause" or host == principal.device)
+                 and db.execute("SELECT 1 FROM compute_host WHERE machine=?", (host,)).fetchone())
+        if action == "worker.revoke":
+            leases.revoke_host(db, host)
+            return "revoked"
+        paused = action != "worker.resume"
+        if paused:
+            leases.stop(db, host=host)
+        db.execute("UPDATE compute_host SET paused=? WHERE machine=?", (paused, host))
+        return "paused" if paused else "resumed"
+    if action == "batch.revoke":
+        grant = data.get("grant")
+        _require(set(data) == {"grant"} and isinstance(grant, str)
+                 and db.execute("UPDATE compute_grant SET revoked=1 WHERE id=? AND commission_id=?",
+                                (grant, target)).rowcount)
+        leases.stop(db, grant=grant)
+        return "revoked"
+    attempt = data.get("attempt")
+    _require(isinstance(attempt, str) and db.execute("""SELECT 1 FROM compute_attempt a
+        JOIN compute_grant g ON a.grant_id=g.id WHERE a.id=? AND g.commission_id=?""",
+        (attempt, target)).fetchone())
+    if action == "job.cancel":
+        _require(set(data) == {"attempt"} and leases.stop(db, attempt=attempt))
+        return "stop requested"
+    _require(action == "job.reconcile" and set(data) == {"attempt", "evidence"})
+    return leases.reconcile(db, attempt, data["evidence"])
+
+
 def apply(db, principal, command, home):
     action = command["action"]
     if action == "job.return":
         return _return(db, principal, command, home)
+    if action in {"job.pause", "worker.pause", "worker.resume", "worker.revoke",
+                  "batch.revoke", "job.cancel", "job.reconcile"}:
+        return dict(status=_control(db, principal, command))
     _require(_active(db, command), "Compute authority unavailable.")
+    if action in ("job.renew", "job.check"):
+        return _heartbeat(db, principal, command)
     if action == "worker.enroll":
         return dict(status="pairing", code=enroll(db, principal, command))
     if action == "batch.authorize":

@@ -30,6 +30,7 @@ class Principal:
     role: str
     device: str
     version: int = 0
+    credential: str | None = None
 
 
 class RecoveryRequired(ValueError):
@@ -124,8 +125,9 @@ def _session_digest(cookie: str, proof: str, origin: str | None = None) -> str:
 LIVE_ID = re.compile(r"C[1-9][0-9]{0,15}")
 ADMIN = {"enroll", "device.set", "device.revoke", "machine.lost", "delegation.set", "appointment.set"}
 SERVICE_ACTIONS = {"service.record", "service.check", "service.link"}
-COMPUTE_OWNER = {"worker.enroll", "batch.authorize"}
-WORKER_ACTIONS = {"job.claim", "job.start", "job.return", "job.block"}
+COMPUTE_OWNER = {"worker.enroll", "batch.authorize", "worker.pause", "worker.resume",
+                 "worker.revoke", "batch.revoke", "job.cancel", "job.reconcile"}
+WORKER_ACTIONS = {"job.claim", "job.start", "job.return", "job.block", "job.renew", "job.check", "job.pause"}
 OWNER_ACTIONS = COMPUTE_OWNER | ADMIN | SERVICE_ACTIONS | {
     "management", "budget.set", "pitch.pass", "release.authorize", "read", "commission.create", "commission.revise",
     "dispatch.stop", "dispatch.resume", "decision.accept", "decision.return", "decision.defer", "decision.cancel",
@@ -323,8 +325,8 @@ def check(db: sqlite3.Connection, principal: Principal, action: str, target: str
 
     if principal.role == "worker":
         host = db.execute("""SELECT 1 FROM compute_host h JOIN machine m ON m.id=h.machine
-                             WHERE h.machine=? AND h.credential IS NOT NULL AND m.lost_at IS NULL""",
-                          (principal.device,)).fetchone()
+                             WHERE h.machine=? AND h.credential=? AND m.lost_at IS NULL""",
+                          (principal.device, principal.credential)).fetchone()
         if host and principal.actor == principal.device and action in WORKER_ACTIONS and LIVE_ID.fullmatch(target):
             return
         raise HTTPException(403, "Worker access denied.")
