@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 940" width="1440" height="940" role="img" aria-labelledby="title desc">
+  <title id="title">TUS · From brief to decision</title>
+  <desc id="desc">In the completed Last Light trial the Owner briefed a Codex operator, Perry led five specialist subagents, and the review cut came back for the Owner's decision. The proposed Executive Desk and county views use one shared service. The service handles the private registry, file references and operator handoffs. SQLite and FAtiMA have been tested separately. A live KDSPY query is unverified.</desc>
+  <defs>
+    <style>
+      text {font-family:Arial,sans-serif;fill:#142F39;font-size:22px}
+      .title {font-family:Georgia,serif;font-size:46px;font-weight:bold}
+      .cap {font-size:17px;letter-spacing:1.6px;font-weight:bold}
+      .name {font-size:24px;font-weight:bold}
+      .teal {fill:#00695E}
+      .rust {fill:#AB4729}
+      .white {fill:#FFFFFF}
+      .meta {font-size:19px;fill:#445E63}
+      .stage {fill:#FFFFFF;stroke:#9CBFB5;stroke-width:1.6}
+      .future {fill:#FFFFFF;stroke:#BBC9CA;stroke-width:1.6}
+      .link {stroke:#00695E;stroke-width:3;fill:none;marker-end:url(#go)}
+      .exchange {stroke:#506D78;stroke-width:2.6;fill:none;marker-start:url(#back);marker-end:url(#next)}
+      .rule {stroke:#C7D1CC;stroke-width:1.5}
+    </style>
+    <marker id="go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#00695E"/></marker>
+    <marker id="next" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#506D78"/></marker>
+    <marker id="back" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M10 0L0 5L10 10Z" fill="#506D78"/></marker>
+  </defs>
+  <rect width="1440" height="940" fill="#FAF7F0"/>
+  <text class="cap teal" x="52" y="48">TUS   /   THE CREATIVE COUNTY</text>
+  <path class="rule" d="M372 42H464"/>
+  <text class="cap teal" x="489" y="48">02   /   SYSTEM ARCHITECTURE</text>
+  <text class="cap teal" x="1388" y="48" text-anchor="end">13 DEC 2026</text>
+  <text class="title" x="52" y="109">From brief to decision</text>
+  <path class="rule" d="M52 137H1388"/>
+  <text class="cap teal" x="52" y="175">DEMONSTRATED</text>
+  <text class="meta" x="268" y="175">Last Light Studios   /   Claire and Lucy trailer test   /   Six residents in a live Codex session</text>
+  <g text-anchor="middle">
+    <rect x="52" y="200" width="230" height="120" rx="10" fill="#00695E"/>
+    <text x="167" y="237" class="name white">Owner</text>
+    <text x="167" y="271" class="white">Commissions</text><text x="167" y="297" class="white">a trailer test</text>
+    <rect x="328" y="200" width="230" height="120" rx="10" class="stage"/>
+    <text x="443" y="237" class="name">Codex operator</text>
+    <text x="443" y="271">Routes the brief</text><text x="443" y="297">and runs tools</text>
+    <rect x="604" y="200" width="230" height="120" rx="10" class="stage"/>
+    <text x="719" y="237" class="name">Perry Nance</text>
+    <text x="719" y="271">Producer accepts</text><text x="719" y="297">and delegates</text>
+    <rect x="880" y="200" width="230" height="120" rx="10" class="stage"/>
+    <text x="995" y="237" class="name">Five specialists</text>
+    <text x="995" y="271">Roz, Kit, Sol,</text><text x="995" y="297">Inez and Della</text>
+    <rect x="1156" y="200" width="232" height="120" rx="10" class="stage"/>
+    <text x="1272" y="237" class="name">Producer review</text>
+    <text x="1272" y="271">FilmCraft v4</text><text x="1272" y="297">Two casts, two takes</text>
+  </g>
+  <path class="link" d="M285 260H323"/><path class="link" d="M561 260H599"/><path class="link" d="M837 260H875"/><path class="link" d="M1113 260H1151"/>
+  <path class="link" d="M1272 320V366H167V326"/>
+  <rect x="372" y="345" width="696" height="39" fill="#FAF7F0"/>
+  <text x="720" y="373" text-anchor="middle" class="teal" font-weight="bold">Perry recommends Cast 1 A. The Owner’s choice is open.</text>
+  <path class="rule" d="M52 407H1388"/>
+  <text class="cap rust" x="52" y="448">PROPOSED</text>
+  <text class="meta" x="221" y="448">One local application   /   Two ways in   /   One work history</text>
+  <g text-anchor="middle">
+    <rect class="future" x="52" y="483" width="336" height="91" rx="10"/>
+    <text x="220" y="521" class="name">Executive Desk</text>
+    <text x="220" y="552">Decisions, costs and risks</text>
+    <rect class="future" x="52" y="607" width="336" height="91" rx="10"/>
+    <text x="220" y="645" class="name">County and divisions</text>
+    <text x="220" y="676">Visit a resident or give a brief</text>
+    <rect x="478" y="483" width="484" height="215" rx="12" fill="#142F39"/>
+    <text x="720" y="527" class="white" style="font-size:29px;font-weight:bold">Local Commons service</text>
+    <text x="720" y="565" class="white">Checks authority and spending limits</text>
+    <text x="720" y="597" class="white">Tracks work, evidence and approvals</text>
+    <path d="M513 619H927" stroke="#69848B" stroke-width="1.5"/>
+    <text x="720" y="650" class="white">Sole writer to the registry</text>
+    <text x="720" y="677" class="white" style="font-size:19px">Final approval stays with the Owner.</text>
+    <rect x="1052" y="483" width="336" height="91" rx="10" class="future"/>
+    <text x="1220" y="521" class="name">Private SQLite registry</text>
+    <text x="1220" y="552">Tasks, attempts and decisions</text>
+    <rect x="1052" y="607" width="336" height="91" rx="10" class="future"/>
+    <text x="1220" y="645" class="name">Existing project files</text>
+    <text x="1220" y="676">Revision links and checksums</text>
+  </g>
+  <path d="M395 529H471" class="exchange"/><path d="M395 652H471" class="exchange"/>
+  <path d="M969 529H1045" class="exchange"/><path d="M969 652H1045" class="exchange"/>
+  <path d="M720 705V746" class="exchange"/>
+  <text x="691" y="733" text-anchor="end" class="meta">Briefs to the operator</text>
+  <text x="750" y="733" class="meta">Handoffs to the service</text>
+  <text x="720" y="775" class="name" text-anchor="middle">Live Codex session · operator and subagents</text>
+  <path class="rule" d="M52 804H1388"/>
+  <g>
+    <text class="cap teal" x="52" y="844">REGISTRY TRIAL</text>
+    <text x="52" y="880">Routing and revision checks passed</text>
+    <text x="52" y="908" class="meta">In-memory test only</text>
+    <path class="rule" d="M503 828V911M949 828V911"/>
+    <text class="cap teal" x="540" y="844">FAtiMA TRIAL</text>
+    <text x="540" y="880">Perry and Roz recalled events</text>
+    <text x="540" y="908" class="meta">Simulation grants no work credit</text>
+    <text class="cap rust" x="986" y="844">DISCOVERY</text>
+    <text x="986" y="880">KDSPY installed in Chrome</text>
+    <text x="986" y="908" class="meta">Live analytics query unverified</text>
+  </g>
+</svg>

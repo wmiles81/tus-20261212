@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="940" viewBox="0 0 1440 940" role="img" aria-labelledby="title desc">
+  <title id="title">TUS · Proposed company structure</title>
+  <desc id="desc">The Owner oversees the Executive Office, corporate management and ten operating divisions. The Inspector General has a dotted line to the Owner and no assigned solid-line manager. The Commons serves all divisions. The major studio handles full productions. Last Light makes trailers only. The lower panel distinguishes the work demonstrated to date from the proposed structure.</desc>
+  <style>
+    text { font-family: Arial, sans-serif; font-size: 22px; fill: #142F39; }
+    .folio { font-size: 17px; font-weight: bold; letter-spacing: 1.6px; fill: #00695E; }
+    .headline { font-family: Georgia, serif; font-weight: bold; font-size: 46px; }
+    .major { font-family: Georgia, serif; font-weight: bold; font-size: 30px; }
+    .group { font-size: 24px; font-weight: bold; }
+    .bold { font-weight: bold; }
+    .copy { font-size: 21px; }
+    .muted { fill: #405B62; }
+    .teal { fill: #00695E; }
+    .rust { fill: #AB4729; }
+    .white { fill: #FFFFFF; }
+    .paper { fill: #FFFEFB; stroke: #B6C9C6; stroke-width: 1.5; }
+    .rule { stroke: #BDCBC7; stroke-width: 1.5; fill: none; }
+    .branch { stroke: #00695E; stroke-width: 3; fill: none; stroke-linejoin: round; }
+  </style>
+
+  <rect width="1440" height="940" fill="#FAF7F0"/>
+  <g id="heading">
+    <text class="folio" x="52" y="48">TUS  /  THE CREATIVE COUNTY</text>
+    <path class="rule" d="M372 42H464"/>
+    <text class="folio" x="489" y="48">01  /  ORGANIZATION</text>
+    <text class="folio" x="1388" y="48" text-anchor="end">13 DEC 2026</text>
+    <text class="headline" x="52" y="109">Proposed company structure</text>
+  </g>
+
+  <g id="reporting">
+    <path class="branch" d="M720 219V252M201 277V252H1063V277M544 252V277"/>
+    <circle cx="720" cy="252" r="5" fill="#00695E"/>
+    <circle cx="544" cy="252" r="5" fill="#00695E"/>
+    <path d="M864 182H1011" fill="none" stroke="#AB4729" stroke-width="4" stroke-dasharray="1 10" stroke-linecap="round"/>
+    <text class="folio rust" x="52" y="162">OWNER AUTHORITY</text>
+    <text x="52" y="193">Final creative and commercial decisions</text>
+    <text class="copy muted" x="52" y="221">Direct access to every division and resident</text>
+    <rect x="576" y="145" width="288" height="74" rx="12" fill="#142F39"/>
+    <text class="major white" x="720" y="192" text-anchor="middle">Owner</text>
+    <g id="independent-oversight">
+      <rect x="1011" y="135" width="377" height="94" rx="12" fill="#FFF2E9" stroke="#AB4729" stroke-width="2"/>
+      <text class="group rust" text-anchor="middle" x="1199" y="173">Inspector General</text>
+      <text class="copy" text-anchor="middle" x="1199" y="205">Solid-line manager unassigned</text>
+    </g>
+  </g>
+
+  <g id="executive-office">
+    <rect class="paper" x="52" y="277" width="298" height="291" rx="12"/>
+    <text class="group" x="74" y="318">Executive Office</text>
+    <path class="rule" d="M74 338H328"/>
+    <text class="bold teal" x="74" y="375">Chief of Staff</text>
+    <text class="copy muted" x="74" y="416">
+      <tspan x="74">Coordinates priorities,</tspan>
+      <tspan x="74" dy="31">brings proposals to the</tspan>
+      <tspan x="74" dy="31">Owner and preserves</tspan>
+      <tspan x="74" dy="31">dissenting views.</tspan>
+    </text>
+  </g>
+
+  <g id="corporate-management">
+    <rect class="paper" x="368" y="277" width="352" height="291" rx="12"/>
+    <text class="group" x="390" y="318">Corporate management</text>
+    <path class="rule" d="M390 338H698"/>
+    <text x="390" y="375">Operations</text>
+    <text x="390" y="416">Finance</text>
+    <text x="390" y="457">Technology Services</text>
+    <text x="390" y="498">Personnel</text>
+    <text x="390" y="539">Library &amp; Archives</text>
+  </g>
+
+  <g id="operating-divisions">
+    <rect class="paper" x="738" y="277" width="650" height="291" rx="12"/>
+    <text class="group" x="760" y="318">Operating divisions</text>
+    <text class="folio" x="1366" y="317" text-anchor="end">10 DIVISIONS</text>
+    <path class="rule" d="M760 338H1366M1046 354V549"/>
+    <text x="760" y="375">Discovery</text>
+    <text x="760" y="411">Book Development</text>
+    <text x="760" y="447">Publishing</text>
+    <text x="760" y="483">Audio &amp; Music</text>
+    <text x="1069" y="375">Marketing</text>
+    <text x="1069" y="411">Audience Development</text>
+    <text x="1069" y="447">Software Development</text>
+    <text x="1069" y="483">Research &amp; Development</text>
+    <text class="bold teal" x="760" y="522">Major Studio</text>
+    <text class="copy muted" x="760" y="548">Full productions</text>
+    <text class="bold teal" x="1069" y="522">Last Light Studios</text>
+    <text class="copy muted" x="1069" y="548">Trailers only</text>
+  </g>
+
+  <g id="commons">
+    <rect x="52" y="589" width="1336" height="88" rx="12" fill="#00695E"/>
+    <text class="major white" x="77" y="643">The Commons</text>
+    <path d="M327 607V659" stroke="#84B9AE" stroke-width="1.5"/>
+    <text class="bold white" x="356" y="626">Shared services for all ten divisions</text>
+    <text class="copy white" x="356" y="655">Project coordination, funding, staffing, technology, archives, rights, quality and intelligence</text>
+  </g>
+
+  <g id="evidence">
+    <text class="major" x="52" y="735">Evidence to date</text>
+    <path class="rule" d="M340 726H1388M388 767V892M724 767V892M1065 767V892"/>
+    <g id="trailer-evidence">
+      <text class="bold teal" x="52" y="790">Last Light Studios</text>
+      <text class="copy" x="52" y="826">
+        <tspan x="52">Six residents contributed to</tspan>
+        <tspan x="52" dy="29">the v4 review cut. The Owner’s</tspan>
+        <tspan x="52" dy="29">creative choice remains open.</tspan>
+      </text>
+    </g>
+    <g id="discovery-evidence">
+      <text class="bold teal" x="412" y="790">Discovery</text>
+      <text class="copy" x="412" y="826">
+        <tspan x="412">Chrome lists KDSPY.</tspan>
+        <tspan x="412" dy="29">A live analytics query</tspan>
+        <tspan x="412" dy="29">remains unverified.</tspan>
+      </text>
+    </g>
+    <g id="studio-evidence">
+      <text class="bold teal" x="748" y="790">Major Studio</text>
+      <text class="copy" x="748" y="826">
+        <tspan x="748">Roles and benchmarks exist.</tspan>
+        <tspan x="748" dy="29">Staffing and production</tspan>
+        <tspan x="748" dy="29">capacity remain untested.</tspan>
+      </text>
+    </g>
+    <g id="trial-evidence">
+      <text class="bold teal" x="1089" y="790">System trials</text>
+      <text class="copy" x="1089" y="826">
+        <tspan x="1089">FAtiMA passed a recall test.</tspan>
+        <tspan x="1089" dy="29">The registry is a prototype.</tspan>
+        <tspan x="1089" dy="29">The desk is proposed.</tspan>
+      </text>
+    </g>
+  </g>
+</svg>

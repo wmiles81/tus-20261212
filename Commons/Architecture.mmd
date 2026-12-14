@@ -1,0 +1,62 @@
+%% TUS system architecture. See Architecture.md and Agent-Runtime.md.
+%% Edges show information flow. The Inspector General has no assigned solid-line manager.
+flowchart TB
+    owner["Owner"]
+    inspector["Inspector General<br/>Solid line unassigned"] -. Independent findings .-> owner
+
+    subgraph county["Proposed · One local application"]
+        desk["Executive Desk"]
+        visits["County and division visits"]
+        commons["Commons service<br/>Scope, queue and costs"]
+        records["Private registry<br/>Only Commons writes"]
+        library["Project files<br/>References and checksums"]
+        desk --> commons
+        visits --> commons
+        commons --> records
+        commons --> library
+    end
+
+    owner --> desk
+    owner --> visits
+
+    subgraph mandates["Studio mandates · Separate commissions"]
+        major["Major studio<br/>Films, series and adaptations"]
+        trailers["Last Light Studios<br/>Trailers only"]
+    end
+
+    visits --> major
+    visits --> trailers
+
+    subgraph trial["Verified · Claire and Lucy trailer test"]
+        operator["Operator in live Codex session"]
+        lead["Lead subagent<br/>Perry Nance"]
+        crew["Specialist subagents<br/>Roz, Kit, Sol, Inez and Della"]
+        handoff["Handoffs<br/>Revisions and evidence"]
+        review["Producer review<br/>FilmCraft v4"]
+        operator -->|Dispatch| lead
+        lead -->|Delegate| crew
+        crew --> handoff
+        handoff --> review
+    end
+
+    owner -->|Direct brief| operator
+    trailers --> lead
+    commons -->|Proposed brief exchange| operator
+    review -->|Proposed return via operator| commons
+    review --> decision["Owner decision pending<br/>Cast and reaction"]
+    owner -->|Select revision| decision
+
+    subgraph simulation["Separate experiment · No work or approval authority"]
+        memory["Verified FAtiMA recall<br/>Perry and Roz"]
+        social["Proposed social activity<br/>Private, budgeted events"]
+        pitch["Resident proposal only"]
+        memory -->|Possible use| social
+        social -->|May inspire| pitch
+    end
+
+    classDef proposed fill:#edf3fc,stroke:#406488,color:#142d48
+    classDef verified fill:#e3f5ed,stroke:#236b57,color:#113f34
+    classDef authority fill:#fff1d6,stroke:#975309,color:#592f05
+    class inspector,desk,visits,commons,records,library,social,pitch proposed
+    class operator,lead,crew,handoff,review,memory verified
+    class owner,major,trailers,decision authority
