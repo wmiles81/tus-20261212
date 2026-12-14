@@ -353,3 +353,45 @@ def test_local_partial_in_browser(batch, work_page, passphrase):
     with access_db(batch.home) as db:
         saved = db.execute("SELECT payload FROM compute_receipt WHERE action='job.reconcile'").fetchone()
         assert json.loads(saved[0])["evidence"]["local_files"] == [digest]
+
+
+@pytest.mark.parametrize("offset_ms", [-100, 100])
+def test_worker_clock_offset(batch, supervised_worker, monkeypatch, offset_ms):
+    client, root = supervised_worker
+    monkeypatch.setattr(worker, "utc_now", lambda: batch.now + timedelta(milliseconds=offset_ms))
+    task = send(client, batch.claim_body(1)).json()
+    assert worker.run_one(client, task, root)["status"] == "awaiting review"
+
+
+@pytest.mark.parametrize("offset_ms", [-751, 751])
+def test_out_of_bounds_return_clock(batch, supervised_worker, monkeypatch, offset_ms):
+    client, root = supervised_worker
+    post = client.post
+
+    def skew(url, **kwargs):
+        body = kwargs["json"]
+        if body["action"] == "job.return":
+            stamp = (batch.now + timedelta(milliseconds=offset_ms)).isoformat()
+            body["payload"].update(started=stamp, finished=stamp)
+        return post(url, **kwargs)
+
+    monkeypatch.setattr(client, "post", skew)
+    task = send(client, batch.claim_body(1)).json()
+    assert worker.run_one(client, task, root)["status"] == "held"
+
+
+def test_clock_tolerance_never_extends_server_expiry(batch, supervised_worker, monkeypatch):
+    client, root = supervised_worker
+    assert batch.confirm(batch.body("batch.revoke", grant=batch.grant)).is_success
+    assert batch.authorize(deadline=(batch.now + timedelta(seconds=2)).isoformat()) == 200
+    monkeypatch.setattr(worker, "utc_now", lambda: batch.now - timedelta(milliseconds=100))
+    post = client.post
+
+    def delay(url, **kwargs):
+        if kwargs["json"]["action"] == "job.return":
+            batch.advance(2)
+        return post(url, **kwargs)
+
+    monkeypatch.setattr(client, "post", delay)
+    task = send(client, batch.claim_body(1)).json()
+    assert worker.run_one(client, task, root)["status"] == "held"

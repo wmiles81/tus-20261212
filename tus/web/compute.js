@@ -33,7 +33,7 @@ function accounting(row, a) {
 }
 
 export async function compute(panel, row) {
-  const {stop_id, private_origin, profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
+  const {stop_id, private_origin, profile, hosts, grants, attempts, queued, manifest, registered} = await api("/api/compute/" + row.id);
   if (!panel.isConnected) return;
   document.title = "Compute · " + row.id + " · TUS";
   row = {...row, version: manifest.version};
@@ -47,6 +47,12 @@ export async function compute(panel, row) {
       " · " + h.available + " of 1 slots free" + (h.reason ? " · " + h.reason : "") +
       " · Last contact " + (h.last_contact || "unknown") +
       (h.task_id ? " · Task " + h.task_id + " · " + h.state + " · Lease ends " + h.lease_expiry : "")));
+  }
+  if (queued.length) {
+    panel.append(node("h2", "Queued work"),
+      node("p", "No slots reserved. Submit a new claim manually when capacity is available."),
+      ...queued.map(q => node("p", "Task " + q.task_id + " · Queued · " + q.host +
+        " was at capacity at " + q.at + " · Grant " + q.grant)));
   }
   if (registered.length) {
     const machines = Object.assign(node("select"), {name: "machine", required: true});

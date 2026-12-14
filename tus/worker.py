@@ -133,7 +133,8 @@ def _guard(ack, sent, task):
     remaining = (end - issued).total_seconds()
     if (ack["attempt"] != task["attempt"] or ack["host"] != task["host"] or ack["status"] != "running"
             or not 0 < remaining <= leases.LEASE or end > datetime.fromisoformat(task["deadline"])
-            or now - sent > .75 or abs((utc_now() - issued).total_seconds()) > .75
+            or not 0 <= now - sent <= leases.CLOCK_TOLERANCE.total_seconds()
+            or abs(utc_now() - issued) > leases.CLOCK_TOLERANCE
             or sent + remaining - RESERVE <= now):
         raise ValueError("Lease or clock uncertainty prevents execution.")
     return sent + remaining - RESERVE
@@ -269,13 +270,17 @@ def run_one(client: httpx.Client, task: dict, work_root: Path) -> dict:
         raise ValueError("Invalid task index.")
     expected = dict(task_id=n, first_frame=(n-1)*24, destination=f"clip-{n:02}.y4m",
                     source=SOURCE, settings=SETTINGS, profile=PROFILE, limits=LIMITS)
-    now = utc_now()
+    issued = datetime.fromisoformat(task["issued"])
     expiry = datetime.fromisoformat(task["lease_expiry"])
     if (config["origin"] != str(client.base_url) or task["host"] != config["host"]
             or task["action"] != "job.claim" or task["status"] != "pending" or task["number"] != 1
             or json.dumps(spec, sort_keys=True) != json.dumps(expected, sort_keys=True)
-            or not now < expiry <= min(now + timedelta(seconds=15), datetime.fromisoformat(task["deadline"]))):
+            or not issued < expiry <= min(issued + timedelta(seconds=leases.LEASE), datetime.fromisoformat(task["deadline"]))):
         raise ValueError("Invalid assignment or expired lease.")
+    # Reject clearly stale claims before creating a journal. Only a fresh
+    # server acknowledgment can authorize launch, even within this margin.
+    if not issued - leases.CLOCK_TOLERANCE <= utc_now() < expiry + leases.CLOCK_TOLERANCE:
+        raise ValueError("Expired claim or clock uncertainty.")
     path = _path(root, task["attempt"], create_parent=True)
     path.mkdir(mode=0o700)
     _write(path / "claim.json", task)

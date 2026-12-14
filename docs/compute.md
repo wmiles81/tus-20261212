@@ -58,6 +58,10 @@ Substitute the exact commission ID, revision and grant ID. For the closed-client
 
 For one task append `--task 1` to a fresh grant command. The default requests 1 through 12 serially. A refusal, blocked input or held return stops the sequence. Never restart a sequence blindly. Check Compute after a failure.
 
+If a Mac was busy, **Queued work** shows the latest capacity refusal per unclaimed task. Nothing runs automatically. Check the grant and free slot before requesting that single task again with `--task`. The entry clears when a worker claims it or the grant expires or is revoked. Replaying the refused request ID always returns the same conflict.
+
+Keep both clocks synchronized. Coltrane sets the lease interval. The worker subtracts the full round trip and reserves one second for shutdown. A start or renewal with more than 750 ms of clock difference or round-trip time fails. The service allows the same clock difference for ordered worker timestamps while enforcing its own expiry without grace.
+
 Reopen the Desk and refresh **Compute**. Inspect the grant, hosts, attempts, last contact and files. Expect twelve distinct **awaiting review** entries. Download each file in a browser, compare `shasum -a 256` with its verified hash and inspect the 64×64 Y4M frames. Match each attempt ID to `worker/attempts/ID/` in the trial home. Preserve claim, start, acknowledgment, process, return and final receipts when present. A held file has no review credit. The CLI rejects task 13. Service-side scope denials are tested separately.
 
 ## Stop and recover

@@ -12,6 +12,7 @@ from . import evidence as storage
 
 HEARTBEAT = 5
 LEASE = 15
+CLOCK_TOLERANCE = timedelta(milliseconds=750)
 
 
 def expiry(now: datetime, deadline: datetime, shift_end: datetime) -> datetime:

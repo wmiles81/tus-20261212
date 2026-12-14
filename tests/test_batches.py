@@ -128,3 +128,45 @@ def test_only_registered_machines(batch):
 def test_challenge_specific_sample():
     from tus.batches import sample_digest
     assert len({sample_digest(str(n).zfill(43)) for n in range(13)}) == 13
+
+
+def test_queued_capacity(batch, work_page):
+    from playwright.sync_api import expect
+    assert batch.authorize() == 200
+    assert batch.claim(1) == 200
+    assert batch.claim(1) == 409
+    waiting = batch.claim_body(2)
+    assert batch.workers[0].post("/api/commands", json=waiting).status_code == 409
+    assert batch.claim(2) == 409
+    assert batch.reservations(2) == 0
+    queued, = batch.preview()["queued"]
+    assert (queued["task_id"], queued["host"], queued["grant"]) == (2, "machine-one", batch.grant)
+    page = work_page
+    page.get_by_role("link", name="C1 · Series research").first.click()
+    page.get_by_role("link", name="Compute", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Task 2 · Queued")
+    assert batch.claim(2, worker=1) == 200
+    assert batch.preview()["queued"] == []
+    assert batch.claim(3) == 409
+    assert batch.preview()["queued"]
+    assert batch.confirm(batch.body("batch.revoke", grant=batch.grant)).is_success
+    assert batch.preview()["queued"] == []
+
+
+def test_queued_replay_never_launches(batch, supervised_worker):
+    from tus import worker
+    client, root = supervised_worker
+    task = client.post("/api/commands", json=batch.claim_body(1)).json()
+    waiting = batch.claim_body(2)
+    assert client.post("/api/commands", json=waiting).status_code == 409
+    refused = client.get("/api/receipts/" + waiting["request_id"]).json()
+    assert refused["status"] == "queued" and "attempt" not in refused
+    forged = batch.body("job.start", claim=waiting["request_id"], digest="0" * 64,
+                        host=task["host"], attempt=task["attempt"], grant=batch.grant)
+    assert client.post("/api/commands", json=forged).status_code == 403
+    assert worker.run_one(client, task, root)["status"] == "awaiting review"
+    assert client.post("/api/commands", json=waiting).status_code == 409
+    assert batch.reservations(2) == 0
+    assert batch.preview()["queued"]
+    batch.advance(3600)
+    assert batch.preview()["queued"] == []

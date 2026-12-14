@@ -227,7 +227,11 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
     def command(request: Request, body: dict):
         principal = (worker_access.authenticate(request) if "Authorization" in request.headers
                      else require(request, "read", "commands"))
-        return submit(home, principal, body)
+        result = submit(home, principal, body)
+        # Commit the refusal receipt before returning the conflict, including on replay.
+        if result["action"] == "job.claim" and result["status"] == "queued":
+            raise HTTPException(409, "Queued. Worker at capacity.")
+        return result
 
     @app.get("/api/receipts/{request_id}")
     def read_receipt(request: Request, request_id: str):

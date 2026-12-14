@@ -185,7 +185,8 @@ def submit(home: Path, principal: Principal, command: dict) -> dict:
                                (request_id, principal.actor, principal.device, digest, target, action,
                                 impact.utc_now().isoformat(), canonical(payload), canonical(result)))
                     check(db, principal, action, target)
-                    record_audit(db, action, target, "granted", grant=principal.role, **audit)
+                    outcome = "denied" if result["status"] == "queued" else "granted"
+                    record_audit(db, action, target, outcome, grant=principal.role, **audit)
                     return dict(result, code=code) if code else result
                 if action in DEVICE_ACTIONS:
                     status = administer(db, principal, command)

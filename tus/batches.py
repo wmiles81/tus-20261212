@@ -137,6 +137,25 @@ def manifest(principal, target, version, machines, deadline):
                 aggregate={k: 12 * v for k, v in LIMITS.items()}, paid_calls=0, retries=0, max_cost=0)
 
 
+def _queued(db, target, grants, attempts):
+    """Derive waiting tasks from refusals. Only an explicit new claim can reserve work."""
+    grant = next((g for g in grants if not g["revoked"]), None)
+    if (not grant or impact.utc_now() >= datetime.fromisoformat(grant["manifest"]["deadline"])
+            or not _active(db, dict(target=target, version=grant["manifest"]["version"]))):
+        return []
+    claimed = {a["task_id"] for a in attempts if a["grant_id"] == grant["id"]}
+    waiting = {}
+    for row in db.execute("""SELECT result,at FROM compute_receipt
+                             WHERE target=? AND action='job.claim' AND json_extract(result,'$.status')='queued'
+                             AND json_extract(result,'$.grant')=?
+                             AND device NOT IN (SELECT host FROM compute_exclusion WHERE grant_id=?)
+                             ORDER BY rowid""", (target, grant["id"], grant["id"])):
+        result = json.loads(row["result"])
+        if result["task_id"] not in claimed:
+            waiting[result["task_id"]] = dict(result, at=row["at"])
+    return list(waiting.values())
+
+
 def preview(db, principal, target):
     check(db, principal, "batch.authorize", target)
     row = db.execute("SELECT version FROM commission WHERE id=?", (target,)).fetchone()
@@ -163,6 +182,7 @@ def preview(db, principal, target):
         GROUP BY m.id ORDER BY m.id""")]
     return dict(**stop_info(db), private_origin=worker_access.configured_origin(db),
                 profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
+                queued=_queued(db, target, grants, attempts),
                 manifest=manifest(principal, target, row["version"], verified, deadline))
 
 
@@ -209,7 +229,6 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
     _require(now < expiry)
     machine = next(h for h in hosts(db) if h["machine"] == host)
     _require(not machine["reason"])
-    _require(machine["available"], "Queued. Worker at capacity.", 409)
     totals = db.execute("""SELECT count(*),coalesce(sum(reserved_cpu),0),coalesce(sum(reserved_bytes),0),
                            coalesce(sum(reserved_cost),0),max(task_id=?) FROM compute_attempt WHERE grant_id=?""",
                         (task_id, row["id"])).fetchone()
@@ -218,6 +237,8 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
              and totals[1] + LIMITS["cpu_seconds"] <= limits["cpu_seconds"]
              and totals[2] + LIMITS["output_bytes"] <= limits["output_bytes"]
              and totals[3] + LIMITS["max_cost"] <= limits["max_cost"], "Task or budget reserved.", 409)
+    if not machine["available"]:
+        return dict(status="queued", task_id=task_id, grant=row["id"], host=host)
     attempt = uuid4().hex
     db.execute("""INSERT INTO compute_attempt(id,grant_id,task_id,host,number,state,claimed_at,lease_expiry,
                   reserved_cpu,reserved_bytes,reserved_cost) VALUES (?,?,?,?,1,'pending',?,?,?,?,0)""",
@@ -227,7 +248,7 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
     _require(worker_access.eligible(db, host, attempt))
     task = dict(grant["tasks"][task_id - 1], source=SOURCE, settings=SETTINGS, profile=PROFILE, limits=LIMITS)
     return dict(attempt=attempt, number=1, task=task, grant=row["id"], host=host, lease_expiry=expiry.isoformat(),
-                deadline=grant["deadline"], status="pending")
+                issued=now.isoformat(), deadline=grant["deadline"], status="pending")
 
 
 def _active(db, command):
@@ -274,7 +295,7 @@ def _start(db, principal, command):
     _require(set(data) == keys | {"claim", "digest"} and isinstance(data["claim"], str) and worker_access.eligible(db, row["host"], row["id"]))
     receipt = db.execute("SELECT result FROM compute_receipt WHERE action='job.claim' AND request_id=?",
                          (data["claim"],)).fetchone()
-    _require(receipt and json.loads(receipt[0])["attempt"] == row["id"]
+    _require(receipt and json.loads(receipt[0]).get("attempt") == row["id"]
              and hashlib.sha256(receipt[0].encode()).hexdigest() == data["digest"])
     db.execute("UPDATE compute_attempt SET started_at=? WHERE id=?", (now.isoformat(), row["id"]))
     return dict(_update(db, row, "running", now, release=False), issued=now.isoformat(),
@@ -348,7 +369,8 @@ def _return(db, principal, command, home):
         reason = "Usage outside limits"
     now = impact.utc_now()
     if not (row["state"] == "running" and worker_access.eligible(db, row["host"], row["id"])
-            and datetime.fromisoformat(row["started_at"]) <= started <= finished <= now):
+            and datetime.fromisoformat(row["started_at"]) - leases.CLOCK_TOLERANCE <= started <= finished
+            and finished <= now + leases.CLOCK_TOLERANCE):
         reason = "Late, interrupted or unauthorized"
     db.execute("""INSERT INTO compute_output(attempt,request_id,id,name,size,sha256,usage,reason)
                   VALUES (?,?,?,?,?,?,?,?)""", (row["id"], command["request_id"], item["id"], item["name"],
