@@ -211,34 +211,13 @@ export async function openCommission(id, rows) {
 }
 
 async function county(rows) {
-  const search = field("Search County", "search", "", "search", false);
-  const list = node("div");
-  workspace.append(node("section", node("h1", "County"), search, list));
+  const panel = node("section");
+  workspace.append(panel);
+  const {renderCounty} = await import("./county.js");
   const directory = await api("/api/directory");
-  const places = Object.fromEntries(directory.places.map(p => [p.id, p.name]));
-  function filter(query) {
-    list.replaceChildren();
-    for (const resident of directory.residents) {
-      const place = places[resident.workplace_id];
-      if (![resident.appointment, place, resident.name].join(" ").toLowerCase().includes(query)) continue;
-      const entry = group(resident.name, node("p", resident.appointment + " · " + place), node("h3", "Work record"));
-      for (const id of resident.commission_ids) {
-        const project = rows.find(r => r.id === id);
-        entry.append(node("p", project ? projectLink(project) : link("CL01", "CL01 · Historical review")));
-      }
-      if (!resident.commission_ids.length) entry.append(node("p", "No recorded assignments."));
-      if (can("commission.create") && resident.id === "chief") entry.append(link("new", "Issue a brief"));
-      list.append(entry);
-    }
-    for (const item of [...directory.divisions, ...directory.services]) {
-      if ((item.name + " " + item.remit).toLowerCase().includes(query)) {
-        list.append(node("p", item.name + " · " + item.remit + (item.available ? "" : " · Outside trial")));
-      }
-    }
-    if (!list.childElementCount) list.append(node("p", "No matches."));
-  }
-  search.oninput = event => filter(event.target.value.trim().toLowerCase());
-  filter("");
+  if (!panel.isConnected) return;
+  // Use the Desk router for a fresh session, scope and detail read (including historical CL01).
+  renderCounty(panel, {...directory, commissions: rows}, async id => { location.hash = id; });
 }
 
 function access(rows) {
@@ -279,7 +258,7 @@ function access(rows) {
     } finally {
       save.disabled = !navigator.onLine || !document.querySelector("#error").hidden;
     }
-  }, node("p", "Pair in another browser profile or the Mac app. Owner grants management across all commissions."),
+  }, node("p", "Pair each TUS app or browser profile separately. Owner grants management across all commissions."),
   field("Device name", "device"), field("Machine ID · Reuse the registered ID on the same physical machine", "machine", machine()),
   node("label", "Role", role), permissions, scope,
   field("Owner confirmation passphrase", "phrase", "", "password"));

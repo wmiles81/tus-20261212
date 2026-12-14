@@ -133,3 +133,41 @@ dialog::backdrop { background: #102a2ac7; }
 code { padding: .8rem; background: white; user-select: all; }
 nav.destinations { column-gap: 1.3rem; }
 nav.destinations a + a::before { content: none; }
+
+/* Follow the system content size in Apple mobile web views. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  :root { font: -apple-system-body; line-height: 1.55; }
+}
+
+.county { container-type: inline-size; }
+.workplaces {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .75rem;
+  margin: 1rem 0;
+}
+.workplaces canvas { display: none; }
+.workplaces button.secondary {
+  background: var(--ink);
+  border: 2px solid #ffdf9f;
+  border-radius: .5rem;
+  color: #ffefcd;
+  line-height: 1.25;
+}
+.workplaces button:hover, .workplaces button[aria-pressed=true] { background: var(--red); color: white; }
+.workplaces button:focus-visible { outline: 3px solid white; outline-offset: 0; box-shadow: 0 0 0 7px var(--ink); }
+.county [role=status] { margin-block: 1.25rem; font-weight: bold; scroll-margin-block: 5rem; }
+
+/* Reflow the same controls when a 21% sign has less than 11rem for its text. */
+@container (min-width: 53rem) {
+  .workplaces.illustrated { display: block; position: relative; }
+  .illustrated canvas { display: block; width: 100%; height: auto; }
+  .illustrated button.secondary {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: var(--width);
+    padding: .4rem .25rem;
+    min-height: max(44px, 3rem);
+    box-shadow: 0 2px 5px #271308b3;
+  }
+}

@@ -148,7 +148,7 @@ function preview(asset, label) {
   media.setAttribute("aria-label", label);
   media.setAttribute("playsinline", "");
   media.addEventListener("error", () => {
-    media.replaceWith(node("p", "Playback unavailable. Check the original on this Mac."));
+    media.replaceWith(node("p", "Playback unavailable. Check the original on Coltrane."));
   });
   async function attach() {
     try {
@@ -178,7 +178,7 @@ function feature(record, assets, review) {
   }
   select(".guidance").textContent = recommendation
     ? "Compare Cast 1 A with Cast 1 B for Claire’s reaction, then with Cast 2 A for the voices."
-    : "Verify the v4 project and producer’s review on the original Mac.";
+    : "Verify the v4 project and producer’s review on Coltrane.";
   if (!review) select(".primary").append(link("CL01", "Open review  →", "action"));
   else if (record.evidence.length) select(".primary").append(link("evidence", "Inspect evidence  ↓", "action"));
   if (assets["07A"]?.url || assets["07B"]?.url) {
@@ -201,7 +201,7 @@ function gaps(record) {
   for (const status of ["changed", "missing", "unverified"]) {
     if (record[status].length) section.append(node("p", node("strong", status + " · "), record[status].join(", ")));
   }
-  section.append(node("p", "Only v4 is in scope. Restore the originals on this Mac and repeat the offline import."));
+  section.append(node("p", "Only v4 is in scope. Restore the originals on Coltrane and repeat the offline import."));
   return section;
 }
 

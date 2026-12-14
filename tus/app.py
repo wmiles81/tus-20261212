@@ -151,7 +151,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.get("/{module}.js")
     def script(module: str):
-        if module not in {"main", "work", "agents", "operator", "management", "impact", "resume", "compute"}:
+        if module not in {"main", "work", "agents", "operator", "management", "impact", "resume", "compute", "county"}:
             raise HTTPException(404, "Unknown module.")
         return FileResponse(web / f"{module}.js", media_type="text/javascript")
 
