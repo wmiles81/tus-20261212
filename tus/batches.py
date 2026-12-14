@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import access, evidence, impact, leases
+from . import access, evidence, impact, leases, worker_access
 from .access import Principal, access_db, check
 from .attempts import CLOSED, stop_info
 from .clips import HEADER
@@ -58,32 +58,37 @@ def _require(valid, message="Outside the supervised clip grant.", status=403):
 def enroll(db, principal, command):
     data = command["payload"]
     host = data.get("machine")
+    origin = data.get("origin")
+    expected = dict(machine=host, profile=PROFILE)
+    if origin is not None:
+        _require(origin == worker_access.configured_origin(db), "Private origin unavailable.")
+        expected["origin"] = origin
     _require(isinstance(host, str) and MACHINE_ID.fullmatch(host)
-             and command_digest(data) == command_digest(dict(machine=host, profile=PROFILE)))
+             and command_digest(data) == command_digest(expected))
     _require(machine_available(db, host) and db.execute(
         "SELECT 1 FROM device WHERE machine=?", (host,)).fetchone(), "Choose a registered machine.")
     _require(not db.execute("SELECT 1 FROM compute_attempt WHERE host=? AND reserved=1",
                             (host,)).fetchone(), "Reconcile this host before pairing again.", 409)
     now = impact.utc_now()
     code = access._token()
-    saved = db.execute("""INSERT INTO compute_host(machine,profile,issuer,issuer_version,challenge,expires)
-                          VALUES (?,?,?,?,?,?) ON CONFLICT(machine) DO UPDATE SET
+    saved = db.execute("""INSERT INTO compute_host(machine,profile,issuer,issuer_version,challenge,expires,origin)
+                          VALUES (?,?,?,?,?,?,?) ON CONFLICT(machine) DO UPDATE SET
                           profile=excluded.profile, issuer=excluded.issuer, issuer_version=excluded.issuer_version,
-                          challenge=excluded.challenge, expires=excluded.expires
+                          challenge=excluded.challenge, expires=excluded.expires, origin=excluded.origin
                           WHERE credential IS NULL""",
                        (host, json.dumps(PROFILE), principal.device, principal.version, access._digest(code),
-                        (now + timedelta(seconds=access.PAIR_SECONDS)).isoformat()))
+                        (now + timedelta(seconds=access.PAIR_SECONDS)).isoformat(), origin))
     _require(saved.rowcount, "Worker already enrolled.", 409)
     return code
 
 
-def pair(home, body):
+def pair(home, body, origin):
     code = body.get("code")
     with access_db(home) as db:
         db.execute("BEGIN IMMEDIATE")
         valid = isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", code)
-        row = valid and db.execute("SELECT * FROM compute_host WHERE challenge=?",
-                                   (access._digest(code),)).fetchone()
+        row = valid and db.execute("SELECT * FROM compute_host WHERE challenge=? AND origin IS ?",
+                                   (access._digest(code), origin)).fetchone()
         now = impact.utc_now()
         if row and row["expires"] > now.isoformat() and machine_available(db, row["machine"]):
             issuer = Principal(access.OWNER, "owner", row["issuer"], row["issuer_version"])
@@ -104,20 +109,8 @@ def pair(home, body):
     raise HTTPException(403, "Worker pairing failed.")
 
 
-def authenticate(request):
-    headers = request.headers.getlist("Authorization")
-    match = len(headers) == 1 and re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", headers[0])
-    with access_db(request.app.state.home) as db:
-        if match and not request.state.private_origin and not request.cookies:
-            row = db.execute("SELECT machine FROM compute_host WHERE credential=?",
-                             (access._digest(match[1]),)).fetchone()
-            if row and machine_available(db, row[0]):
-                return Principal(row[0], "worker", row[0], credential=access._digest(match[1]))
-        record_audit(db, "worker.auth", "worker", "denied")
-    raise HTTPException(403, "Worker access denied.")
-
-
 def hosts(db):
+    configured = worker_access.configured_origin(db)
     for row in db.execute("""SELECT h.*,m.lost_at,a.id,a.task_id,a.state,a.lease_expiry FROM compute_host h
                              JOIN machine m ON m.id=h.machine
                              LEFT JOIN compute_attempt a ON h.machine=a.host AND a.reserved=1 ORDER BY machine"""):
@@ -126,9 +119,11 @@ def hosts(db):
             reason = "lost"
         elif not row["credential"] or json.loads(row["profile"]) != PROFILE:
             reason = "awaiting verification" if row["challenge"] and row["expires"] > impact.utc_now().isoformat() else "unverified"
+        elif row["origin"] and row["origin"] != configured:
+            reason = "private route unavailable"
         elif row["paused"]:
             reason = "paused"
-        yield dict(machine=row["machine"], reason=reason, available=int(not reason and not row["id"]),
+        yield dict(machine=row["machine"], origin=row["origin"], reason=reason, available=int(not reason and not row["id"]),
                    last_contact=row["last_contact"], task_id=row["task_id"],
                    state=leases.visible(row["state"], impact.utc_now(), row["last_contact"], row["lease_expiry"]),
                    lease_expiry=row["lease_expiry"])
@@ -166,7 +161,8 @@ def preview(db, principal, target):
         WHERE m.lost_at IS NULL AND h.credential IS NULL
         AND NOT EXISTS (SELECT 1 FROM compute_attempt a WHERE a.host=m.id AND a.reserved=1)
         GROUP BY m.id ORDER BY m.id""")]
-    return dict(**stop_info(db), profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
+    return dict(**stop_info(db), private_origin=worker_access.configured_origin(db),
+                profile=PROFILE, hosts=machines, grants=grants, attempts=attempts, registered=registered,
                 manifest=manifest(principal, target, row["version"], verified, deadline))
 
 
@@ -228,6 +224,7 @@ def claim(db: sqlite3.Connection, principal: Principal, command: dict) -> dict:
                (attempt, row["id"], task_id, host, now.isoformat(), expiry.isoformat(),
                 LIMITS["cpu_seconds"], LIMITS["output_bytes"]))
     db.execute("UPDATE compute_host SET last_contact=? WHERE machine=?", (now.isoformat(), host))
+    _require(worker_access.eligible(db, host, attempt))
     task = dict(grant["tasks"][task_id - 1], source=SOURCE, settings=SETTINGS, profile=PROFILE, limits=LIMITS)
     return dict(attempt=attempt, number=1, task=task, grant=row["id"], host=host, lease_expiry=expiry.isoformat(),
                 deadline=grant["deadline"], status="pending")
@@ -274,7 +271,7 @@ def _start(db, principal, command):
     if command["action"] == "job.block":
         _require(set(data) == keys | {"reason"} and data["reason"] in ("input", "memory"))
         return _update(db, row, "blocked", now, release=True)
-    _require(set(data) == keys | {"claim", "digest"} and isinstance(data["claim"], str) and _current(db, row, now))
+    _require(set(data) == keys | {"claim", "digest"} and isinstance(data["claim"], str) and worker_access.eligible(db, row["host"], row["id"]))
     receipt = db.execute("SELECT result FROM compute_receipt WHERE action='job.claim' AND request_id=?",
                          (data["claim"],)).fetchone()
     _require(receipt and json.loads(receipt[0])["attempt"] == row["id"]
@@ -349,9 +346,8 @@ def _return(db, principal, command, home):
     elif not (0 < usage["cpu_ns"] <= LIMITS["cpu_seconds"] * 10**9
               and 0 < usage["memory_bytes"] <= LIMITS["memory_bytes"]):
         reason = "Usage outside limits"
-    active = _active(db, command)
     now = impact.utc_now()
-    if not (active and row["state"] == "running" and _current(db, row, now)
+    if not (row["state"] == "running" and worker_access.eligible(db, row["host"], row["id"])
             and datetime.fromisoformat(row["started_at"]) <= started <= finished <= now):
         reason = "Late, interrupted or unauthorized"
     db.execute("""INSERT INTO compute_output(attempt,request_id,id,name,size,sha256,usage,reason)
@@ -365,7 +361,7 @@ def _heartbeat(db, principal, command):
     row = _assignment(db, principal, command)
     now = impact.utc_now()
     _require(set(command["payload"]) == {"attempt", "host", "grant"}
-             and row["state"] == "running" and _current(db, row, now))
+             and row["state"] == "running" and worker_access.eligible(db, row["host"], row["id"]))
     if command["action"] == "job.check":
         return dict(status="running", attempt=row["id"])
     end = leases.limit(now, json.loads(row["manifest"])).isoformat()

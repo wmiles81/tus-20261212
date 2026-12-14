@@ -33,27 +33,35 @@ function accounting(row, a) {
 }
 
 export async function compute(panel, row) {
-  const {stop_id, profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
+  const {stop_id, private_origin, profile, hosts, grants, attempts, manifest, registered} = await api("/api/compute/" + row.id);
   if (!panel.isConnected) return;
   document.title = "Compute · " + row.id + " · TUS";
   row = {...row, version: manifest.version};
-  panel.append(node("p", "Supervised local test only. A grant permits twelve synthetic clips. It does not launch a worker."),
+  panel.append(node("p", "Supervised Mac test only. A grant permits twelve synthetic clips. It does not launch a worker."),
     stop_id ? group("Dispatch stopped", node("p", "Resume requires fresh grants for further work."),
       button("Resume dispatch", () => command(row, "dispatch.resume", {stop_id}, [], {stay: true}), true))
       : button("Emergency stop all dispatch", () => command(row, "dispatch.stop", {}, [], {stay: true}), true),
     node("h2", "Worker capacity"), node("p", "Refresh to check contact. To pause locally, run python -m tus worker pause " + row.id));
   for (const h of hosts) {
-    panel.append(node("p", h.machine + " · " + (h.reason || h.available + " of 1 slots free") +
+    panel.append(node("p", h.machine + " · " + (h.origin || "Coltrane loopback") +
+      " · " + h.available + " of 1 slots free" + (h.reason ? " · " + h.reason : "") +
       " · Last contact " + (h.last_contact || "unknown") +
       (h.task_id ? " · Task " + h.task_id + " · " + h.state + " · Lease ends " + h.lease_expiry : "")));
   }
   if (registered.length) {
     const machines = Object.assign(node("select"), {name: "machine", required: true});
-    machines.add(new Option("Choose this Mac", ""));
+    machines.add(new Option("Choose a Mac", ""));
     for (const {id, labels} of registered) machines.add(new Option(labels + " · " + id, id));
-    panel.append(group("Enroll a local worker", node("p", "Select this Mac’s existing registration and review its limits."),
+    const route = Object.assign(node("select"), {name: "route", required: true});
+    route.add(new Option("Choose a connection", ""));
+    route.add(new Option("Coltrane loopback", "local"));
+    if (private_origin) route.add(new Option(private_origin, private_origin));
+    panel.append(group(private_origin ? "Enroll a worker" : "Enroll a local worker",
+      node("p", "Verify the Mac’s registration and limits. Enter the worker code only on that Mac."),
       details(profile), confirmation(row, "worker.enroll", "Issue worker code",
-        data => ({profile, machine: data.get("machine")}), node("label", "Registered machine", machines))));
+        data => ({profile, machine: data.get("machine"),
+          ...(private_origin && data.get("route") === private_origin ? {origin: private_origin} : {})}),
+        node("label", "Registered machine", machines), private_origin ? node("label", "Worker connection", route) : "")));
   } else {
     panel.append(node("p", "No additional registered machines are available for pairing."));
   }
@@ -74,12 +82,15 @@ export async function compute(panel, row) {
       ...attempts.filter(a => a.grant_id === grant.id).map(a => node("div",
         "Task " + a.task_id + " · " + a.host + " · " + a.state + " · Attempt " + a.id +
         (a.reason ? " · " + a.reason : ""),
+        a.state === "held" ? node("p", "Worker reported termination. Verify before releasing capacity.") :
+          a.state === "reconciled" ? node("p", "Owner verified termination or no launch.") :
+          ["stop requested", "unknown"].includes(a.state) ? node("p", "No confirmed stop.") : "",
         a.file_id ? files(row.id, [{...a, id: a.file_id}], true) : "", accounting(row, a))),
       details(grant.manifest)));
   }
   if (stop_id) return;
   if (!manifest.hosts.length) {
-    panel.append(node("p", "Pair and verify a local worker to review a new grant."));
+    panel.append(node("p", "Pair and verify a worker to review a new grant."));
     return;
   }
   panel.append(node("h2", "Review the proposed grant"),

@@ -476,7 +476,8 @@ export async function command(row, action, payload, files = [], options = {}) {
     message = recorded(result);
     if (result.code && action === "worker.enroll") {
       const secret = node("code", result.code);
-      message = node("div", message, node("p", payload.machine + " · Pair once on Coltrane within five minutes."), secret);
+      message = node("div", message, node("p", payload.machine + " · Pair once within five minutes via " +
+        (payload.origin || "Coltrane loopback") + "."), secret);
       setTimeout(() => secret.remove(), 300000);
     }
   } catch (failure) {

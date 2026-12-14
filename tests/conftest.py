@@ -391,7 +391,7 @@ def batch(run, monkeypatch, passphrase):
             return response.json()["code"]
 
         def client(self):
-            return TestClient(self.owner.app, base_url=str(self.owner.base_url),
+            return TestClient(self.owner.app, base_url=str(self.owner.base_url), client=("127.0.0.1", 40001),
                               headers={"Origin": self.owner.headers["Origin"]})
 
         def register(self, machine):

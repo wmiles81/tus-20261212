@@ -46,6 +46,7 @@ def machine_available(db, machine):
 def invalidate(db, device):
     """Rescind outstanding authority when a device changes, even if later reinstated."""
     db.execute("DELETE FROM pair_challenge WHERE issuer=?", (device,))
+    db.execute("UPDATE compute_host SET challenge=NULL WHERE issuer=? AND challenge IS NOT NULL", (device,))
     db.execute("DELETE FROM confirmation WHERE device=?", (device,))
 
 

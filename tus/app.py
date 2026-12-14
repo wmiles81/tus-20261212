@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import batches
+from . import batches, worker_access
 from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, check, csrf_for, enroll, redeem_pair, require, scope_for
 from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
@@ -112,6 +112,14 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
         else:
             request.state.private_origin = remote
             if "Authorization" in request.headers or request.url.path == "/api/worker/pair":
+                # Both the CLI and Coltrane's private proxy connect over loopback.
+                path = request.url.path
+                if (not request.client or request.client.host != HOST or "Cookie" in request.headers
+                        or "X-TUS-Proof" in request.headers or "X-TUS-CSRF" in request.headers
+                        or (path not in ("/api/worker/pair", "/api/commands") and not path.startswith("/api/receipts/"))
+                        or (path == "/api/worker/pair" and "Authorization" in request.headers)):
+                    await run_in_threadpool(denied, "worker.auth", "worker")
+                    return JSONResponse({"detail": "Worker access denied."}, status_code=403)
                 lengths = request.headers.getlist("Content-Length")
                 if request.method == "POST" and (
                     len(lengths) != 1 or not re.fullmatch("[0-9]{1,6}", lengths[0])
@@ -195,9 +203,7 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.post("/api/worker/pair")
     def pair_worker(request: Request, body: dict):
-        if request.state.private_origin or request.cookies or "Authorization" in request.headers:
-            raise HTTPException(403, "Use an independent local worker.")
-        return batches.pair(home, body)
+        return batches.pair(home, body, request.state.private_origin)
 
     @app.get("/api/compute/{target}")
     def compute(request: Request, target: str):
@@ -219,13 +225,13 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
 
     @app.post("/api/commands")
     def command(request: Request, body: dict):
-        principal = (batches.authenticate(request) if "Authorization" in request.headers
+        principal = (worker_access.authenticate(request) if "Authorization" in request.headers
                      else require(request, "read", "commands"))
         return submit(home, principal, body)
 
     @app.get("/api/receipts/{request_id}")
     def read_receipt(request: Request, request_id: str):
-        principal = (batches.authenticate(request) if "Authorization" in request.headers
+        principal = (worker_access.authenticate(request) if "Authorization" in request.headers
                      else require(request, "read", "receipt"))
         with audited_read(principal, "receipt", "receipt.lookup") as db:
             return receipt(db, principal, request_id)

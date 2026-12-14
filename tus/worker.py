@@ -23,6 +23,7 @@ from uuid import uuid4
 import httpx
 
 from . import clips, leases
+from .remote import private_origin
 from .batches import HEADER, LIMITS, PROFILE, SETTINGS, SOURCE, synthetic
 from .db import _private_home, directory_lock
 
@@ -328,6 +329,7 @@ def run_one(client: httpx.Client, task: dict, work_root: Path) -> dict:
 
 def configure(commands):
     parser = commands.add_parser("worker", help="Supervise the local synthetic clip trial")
+    parser.add_argument("--private", action="store_true", help="Use the approved HTTPS origin in this home’s remote.json")
     operations = parser.add_subparsers(dest="operation", required=True)
     operations.add_parser("pair")
     operations.add_parser("pause").add_argument("target")
@@ -346,6 +348,11 @@ def main(args, origin):
     if args.operation == "pause":
         if not marker.exists():
             _write(marker, {"paused": utc_now().isoformat()})
+    if getattr(args, "private", False):
+        origin = private_origin(root.parent)
+        if not origin:
+            raise ValueError("A private HTTPS origin in remote.json is required.")
+    if args.operation == "pause":
         config = json.loads(_read(root / "worker.json"))
         if config["origin"] != origin:
             raise ValueError("Worker origin changed.")
