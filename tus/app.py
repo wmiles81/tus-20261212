@@ -14,6 +14,7 @@ from . import batches, worker_access
 from .access import COOKIE, LIVE_ID, SAFE_METHODS, SESSION_SECONDS, access_db, check, csrf_for, enroll, redeem_pair, require, scope_for
 from .attempts import agents, download, upload
 from .commands import detail, receipt, submit, summaries
+from .county import county_png
 from .directory import directory
 from .management import overview
 from .devices import confirm, inventory, session_view
@@ -268,6 +269,17 @@ def create_app(home: Path, *, port: int = PORT) -> FastAPI:
             content = download(db, principal, commission_id, key)
         return Response(content, media_type="application/octet-stream",
                         headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment"})
+
+    @app.get("/api/county/map")
+    def county_map(request: Request):
+        principal = require(request, "read", "directory")
+        with audited_read(principal, "directory") as db:
+            db.execute("BEGIN")
+            check(db, principal, "read", "directory")
+            content = county_png(home)
+        if content is None:
+            raise HTTPException(404)
+        return Response(content, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/directory")
     def roster(request: Request):
