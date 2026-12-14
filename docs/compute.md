@@ -74,8 +74,14 @@ Keep timestamps, host IDs, versions, grant and attempt IDs, result hashes and ob
 
 | Exercise | Required observation | Evidence here |
 | --- | --- | --- |
-| Local and remote authorization | Wrong route, credential, host or sample refused. Browser revocation allows renewal. Machine loss denies renewal and claims. | Isolated service and simulated private origin only |
+| Local and remote authorization | Wrong route, credential, host or sample refused. Browser revocation allows renewal. Machine loss denies renewal and claims. | Loopback and private HTTPS passed on one Mac. Physical network isolation unverified. |
 | Two Macs request the same task simultaneously with `--task 1` | One reservation. Interrupt Coltrane between claim and start acknowledgment, restart the same home and inspect that attempt before any new work. No duplicate launch. | Physical pair unverified |
 | Disconnect an active worker and issue emergency stop | Observe uncertainty, local shutdown by expiry, preserved partials and no automatic restart. Reconnect and check any late result stays held. | Physical disconnect and sleep unverified |
-| Stop from a permitted installed mobile client | Verify the stop receipt, worker shutdown and fresh-grant requirement independently per platform. | Installed mobile stop unverified |
-| Close all clients and Codex during supervised work | Twelve verified outputs, no additional task or spend. | Requires a separate witnessed trial |
+| Stop from a permitted installed mobile client | Verify the stop receipt, worker shutdown and fresh-grant requirement independently per platform. | Installed Android tablet emulator passed. Physical devices and iOS remain unverified. |
+| Close all clients and Codex during supervised work | Twelve verified outputs, no additional task or spend. | CLI completed with clients disconnected. Codex stayed open. A human witness with Codex closed is still needed. |
+
+### Isolated observations on December 13, 2026
+
+At `86fa8d4`, the supervised CLI ran once over loopback HTTP and once using `--private` through a TLS 1.3 proxy on the same Mac. The temporary worker process used a test CA and DNS mapping. Both runs verified all 288 frames across twelve files and refused a thirteenth task and a paid call. Certificate checks rejected an untrusted CA and a mismatched name. The service denied a wrong Origin, a private token presented over loopback HTTP and a worker request for the Desk. A separate forced worker timeout left a partial file that was held and reconciled.
+
+At `718a289`, the installed Android app on an Android 15 (API 35) tablet emulator issued an emergency stop during an artificial worker connection failure. A test extractor stalled under the real CLI supervisor. The Desk showed **stop requested**, then **unknown**. The child exited before lease expiry, as verified locally. Resuming dispatch left the old grant revoked and a new claim under it failed.

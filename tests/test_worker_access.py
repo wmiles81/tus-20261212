@@ -183,3 +183,19 @@ def test_private_race_restart_and_expiry(batch, paired_browser, tmp_path):
         start = batch.body("job.start", **identity, claim=claim["request_id"], digest=command_digest(claim))
         assert clients[winner].post("/api/commands", json=start).status_code == 403
         assert batch.preview()["attempts"][0]["state"] == "unknown"
+
+
+def test_pause_command_uses_enrolled_route(batch, paired_browser, work_page, tmp_path):
+    from playwright.sync_api import expect
+
+    with closing(endpoint(batch)) as remote:
+        worker.pair(remote, issue(batch), tmp_path / "worker")
+    page = work_page
+    page.get_by_role("link", name="C1 · Series research").first.click()
+    page.get_by_role("link", name="Compute", exact=True).click()
+    expect(page.get_by_text("Worker capacity", exact=True)).to_be_visible()
+    prefix = '~/.venvs/tus/bin/python -m tus --home "${trial:?}" worker '
+    for host, flag in (("machine-one", ""), (MAC, "--private ")):
+        controls = page.locator("details").filter(has_text="Controls for " + host)
+        expect(controls.locator("code")).to_have_text(prefix + flag + "pause C1", timeout=1500)
+    expect(page.locator("main")).not_to_contain_text("python -m tus worker pause")

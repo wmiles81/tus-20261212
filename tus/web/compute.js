@@ -41,7 +41,7 @@ export async function compute(panel, row) {
     stop_id ? group("Dispatch stopped", node("p", "Resume requires fresh grants for further work."),
       button("Resume dispatch", () => command(row, "dispatch.resume", {stop_id}, [], {stay: true}), true))
       : button("Emergency stop all dispatch", () => command(row, "dispatch.stop", {}, [], {stay: true}), true),
-    node("h2", "Worker capacity"), node("p", "Refresh to check contact. To pause locally, run python -m tus worker pause " + row.id));
+    node("h2", "Worker capacity"), node("p", "Refresh to check contact. Expand a Mac’s controls for its terminal pause command."));
   for (const h of hosts) {
     panel.append(node("p", h.machine + " · " + (h.origin || "Coltrane loopback") +
       " · " + h.available + " of 1 slots free" + (h.reason ? " · " + h.reason : "") +
@@ -70,7 +70,12 @@ export async function compute(panel, row) {
     const machine = h.machine;
     const paused = h.reason === "paused";
     panel.append(group("Controls for " + machine,
-      node("p", "Applies across commissions. A terminal pause also requires worker resume-local on that Mac."),
+      node("p", "A pause affects all commissions. On " + machine + ", open a second terminal in the checkout. " +
+        "Set trial to this worker’s original home and verify the path before running this command."),
+      node("code", '~/.venvs/tus/bin/python -m tus --home "${trial:?}" worker ' +
+        (h.origin ? "--private " : "") + "pause " + row.id),
+      node("p", "To restart after a terminal pause, replace pause " + row.id +
+        " with resume-local in the same command and resume the worker in Compute."),
       confirmation(row, paused ? "worker.resume" : "worker.pause", paused ? "Resume worker" : "Pause worker", () => ({machine})),
       confirmation(row, "worker.revoke", "Revoke worker enrollment", () => ({machine}))));
   }
