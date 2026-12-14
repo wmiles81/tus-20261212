@@ -249,3 +249,107 @@ def test_terminal_pause(batch, supervised_worker, monkeypatch):
     worker.main(Namespace(home=root.parent, operation="resume-local"), origin)
     assert not (root / "paused").exists()
     assert next(h for h in batch.preview()["hosts"] if h["machine"] == "machine-three")["reason"] == "paused"
+
+
+def test_contact_failure_at_exit(batch, supervised_worker, tmp_path, monkeypatch):
+    client, root = supervised_worker
+    task = send(client, batch.claim_body(1)).json()
+    path = root / "attempts" / task["attempt"]
+    child = tmp_path / "finish.py"
+    child.write_text(worker.CHILD.read_text().replace(
+        '\n\nif __name__', '\n    while not Path("checking").exists(): time.sleep(.01)\n\nif __name__'))
+    monkeypatch.setattr(worker, "CHILD", child)
+    post = client.post
+
+    def drop_check(url, **kwargs):
+        if kwargs["json"]["action"] == "job.check":
+            (path / "checking").touch()
+            time.sleep(.2)
+            raise httpx.ReadError("disconnected as child exited")
+        return post(url, **kwargs)
+
+    monkeypatch.setattr(client, "post", drop_check)
+    with pytest.raises(httpx.ReadError):
+        worker.run_one(client, task, root)
+    assert batch.preview()["attempts"][0]["reserved"]
+    assert worker.deliver(client, root, task["attempt"])["status"] == "held"
+
+
+def test_sleep_before_launch(batch, supervised_worker, monkeypatch):
+    client, root = supervised_worker
+    task = send(client, batch.claim_body(1)).json()
+    guard = worker._guard
+
+    def sleep_after_ack(*args):
+        cutoff = guard(*args)
+        batch.advance(16)
+        clock = worker.clips.continuous
+        monkeypatch.setattr(worker.clips, "continuous", lambda: clock() + 16)
+        return cutoff
+
+    monkeypatch.setattr(worker, "_guard", sleep_after_ack)
+    monkeypatch.setattr(worker.subprocess, "Popen", lambda *a, **kw: pytest.fail("stale launch"))
+    with pytest.raises(ValueError, match="expired"):
+        worker.run_one(client, task, root)
+
+
+def test_revoked_local_partial(batch):
+    assert batch.authorize() == 200
+    identity = start(batch)
+    batch.confirm(batch.body("worker.revoke", machine=identity["host"])).raise_for_status()
+    proof = dict(terminated=True, process="worker/attempts/ID/process.json checked", files=[],
+                 usage=dict(cpu_ns=12000, memory_bytes=1000, cost=0, paid_calls=0))
+    digest = hashlib.sha256(b"partial").hexdigest()
+    for hashes in [["bad"], [digest, digest], digest, [42]]:
+        body = batch.body("job.reconcile", attempt=identity["attempt"], evidence=dict(proof, local_files=hashes))
+        assert batch.confirm(body).status_code == 409
+    body = batch.body("job.reconcile", attempt=identity["attempt"], evidence=dict(proof, local_files=[digest]))
+    batch.confirm(body).raise_for_status()
+    with access_db(batch.home) as db:
+        saved = db.execute("SELECT payload FROM compute_receipt WHERE request_id=?", (body["request_id"],)).fetchone()
+        assert json.loads(saved[0])["evidence"]["local_files"] == [digest]
+        assert not db.execute("SELECT 1 FROM compute_output").fetchone()
+
+
+def test_child_wakes_after_expiry(batch, supervised_worker, tmp_path, monkeypatch):
+    """Only the child's suspend-inclusive clock advances. Its parent cannot detect the jump."""
+    client, root = supervised_worker
+    task = send(client, batch.claim_body(1)).json()
+    child = tmp_path / "wake.py"
+    child.write_text(worker.CHILD.read_text().replace(
+        "clip.write(HEADER)", """clip.write(HEADER)
+            clip.flush()
+            global continuous
+            original = continuous
+            continuous = lambda: original() + 16"""))
+    monkeypatch.setattr(worker, "CHILD", child)
+    result = worker.run_one(client, task, root)
+    assert result["status"] == "held"
+    assert result["file"]["size"] == len(worker.clips.HEADER)
+    process = json.loads((root / "attempts" / task["attempt"] / "process.json").read_text())
+    assert process["exit"] == 1
+
+
+def test_local_partial_in_browser(batch, work_page, passphrase):
+    from playwright.sync_api import expect
+    assert batch.authorize() == 200
+    identity = start(batch)
+    batch.confirm(batch.body("worker.revoke", machine=identity["host"])).raise_for_status()
+    page = work_page
+    page.get_by_role("link", name="C1 · Series research").first.click()
+    page.get_by_role("link", name="Compute", exact=True).click()
+    page.locator("summary").filter(has_text=batch.grant).click()
+    page.get_by_text("Interruption and accounting", exact=True).click()
+    form = page.locator("form").filter(has_text="Release reservation")
+    digest = hashlib.sha256(b"partial clip").hexdigest()
+    form.get_by_label("Local partial SHA-256").fill(digest)
+    form.get_by_label("Process receipt reference").fill("local process.json checked")
+    form.get_by_label("Measured CPU").fill("2000")
+    form.get_by_label("Peak memory").fill("50000")
+    form.get_by_label("I verified termination").check()
+    form.get_by_label("Owner confirmation passphrase").fill(passphrase)
+    form.get_by_role("button", name="Release reservation").click()
+    expect(page.locator("#notice")).to_contain_text("reconciled")
+    with access_db(batch.home) as db:
+        saved = db.execute("SELECT payload FROM compute_receipt WHERE action='job.reconcile'").fetchone()
+        assert json.loads(saved[0])["evidence"]["local_files"] == [digest]

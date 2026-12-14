@@ -126,7 +126,7 @@ RESERVE = 1.0
 
 def _guard(ack, sent, task):
     """Charge the entire round trip against the remaining server interval."""
-    now = time.monotonic()
+    now = clips.continuous()
     issued = datetime.fromisoformat(ack["issued"])
     end = datetime.fromisoformat(ack["lease_expiry"])
     remaining = (end - issued).total_seconds()
@@ -153,17 +153,16 @@ if sys.platform == "darwin":
     _proc_info = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
 
 
-def _supervise(client, task, path, identity, sent, cutoff):
+def _supervise(client, task, path, identity, sent, cutoff, baseline, epoch):
     """The reaper never blocks on the service. A missed contact cannot renew again."""
     finished = threading.Event()
     updates = queue.SimpleQueue()
-    epoch = time.time() - time.monotonic()
     paused = path.parents[1] / "paused"
 
     def contact():
         renewal = sent + leases.HEARTBEAT
-        while not finished.wait(max(0, min(.5, renewal - time.monotonic()))):
-            tick = time.monotonic()
+        while not finished.wait(max(0, min(.5, renewal - clips.continuous()))):
+            tick = clips.continuous()
             renew = tick >= renewal
             body = _command(task, "job.renew" if renew else "job.check", **identity)
             try:
@@ -181,19 +180,22 @@ def _supervise(client, task, path, identity, sent, cutoff):
                 return
 
     def unsafe():
-        return (time.monotonic() >= cutoff or paused.exists()
-                or abs(time.time() - time.monotonic() - epoch) > .5)
+        return (clips.continuous() >= cutoff or paused.exists()
+                or abs(clips.continuous() - time.monotonic() - baseline) > .5
+                or abs(time.time() - clips.continuous() - epoch) > .5)
 
-    if unsafe() or not _resident(os.getpid()):
+    if not _resident(os.getpid()) or unsafe():
         raise ValueError("Worker paused, clock changed or lease expired.")
     args = [sys.executable, "-I", "-S", str(CHILD), str(task["task"]["first_frame"]),
-            str(LIMITS["cpu_seconds"]), str(LIMITS["memory_bytes"]), str(LIMITS["output_bytes"]), str(cutoff)]
+            str(LIMITS["cpu_seconds"]), str(LIMITS["memory_bytes"]), str(LIMITS["output_bytes"]),
+            str(cutoff), str(baseline)]
+    monitor = threading.Thread(target=contact, daemon=True)
     child = subprocess.Popen(args, cwd=path, stdin=subprocess.PIPE, bufsize=0, start_new_session=True)
     reason = None
     offline = False
     unavailable = False
     try:
-        threading.Thread(target=contact, daemon=True).start()
+        monitor.start()
         while True:
             pid, status, usage = os.wait4(child.pid, os.WNOHANG)
             if pid:
@@ -234,7 +236,20 @@ def _supervise(client, task, path, identity, sent, cutoff):
             os.kill(child.pid, signal.SIGKILL)
             child.wait()
         child.stdin.close()
-    by_expiry = time.monotonic() < cutoff + RESERVE
+    by_expiry = clips.continuous() < cutoff + RESERVE
+    # A final request can still fail after wait4 reports a clean child exit.
+    # Bound the wait even if a transport fails to respect its own timeout.
+    monitor.join(timeout=1)
+    if monitor.is_alive():
+        offline = True
+    while not updates.empty():
+        event, _ = updates.get()
+        if event == "offline":
+            offline = True
+        elif event == "stop":
+            reason = reason or "authority withdrawn"
+    if offline:
+        reason = reason or "contact unconfirmed"
     measured = dict(cpu_ns=int((usage.ru_utime + usage.ru_stime) * 1e9),
                     memory_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
                     paid_calls=0, cost=0)
@@ -283,14 +298,16 @@ def run_one(client: httpx.Client, task: dict, work_root: Path) -> dict:
     _write(path / "start.json", start)
     if (root / "paused").exists():
         raise ValueError("Worker paused.")
-    sent = time.monotonic()
+    baseline = clips.continuous() - time.monotonic()
+    epoch = time.time() - clips.continuous()
+    sent = clips.continuous()
     ack = _send(client, start)
     _write(path / "ack.json", ack)
     started = utc_now()
     if ack["request_id"] != start["request_id"] or datetime.fromisoformat(ack["lease_expiry"]) != expiry:
         raise ValueError("Invalid start receipt.")
     cutoff = _guard(ack, sent, task)
-    usage, clean, offline = _supervise(client, task, path, identity, sent, cutoff)
+    usage, clean, offline = _supervise(client, task, path, identity, sent, cutoff, baseline, epoch)
     output = path / spec["destination"]
     finished = utc_now()
     if not clean and (not output.exists() or not output.stat().st_size):

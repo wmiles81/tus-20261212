@@ -1,6 +1,7 @@
 """Transactional interruption, heartbeat visibility and Owner accounting."""
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,7 +60,7 @@ def reconcile(db: sqlite3.Connection, attempt_id: str, evidence: dict) -> str:
     row = db.execute("SELECT * FROM compute_attempt WHERE id=? AND reserved=1", (attempt_id,)).fetchone()
     invalid = HTTPException(409, "Check termination, file hashes and measured usage before releasing capacity.")
     if (not row or row["state"] not in ("held", "stop requested")
-            or not isinstance(evidence, dict) or set(evidence) != {"terminated", "process", "files", "usage"}
+            or not isinstance(evidence, dict) or set(evidence) - {"local_files"} != {"terminated", "process", "files", "usage"}
             or evidence["terminated"] is not True or not isinstance(evidence["process"], str)
             or not 1 <= len(evidence["process"].strip()) <= 4096 or not valid_usage(evidence["usage"])):
         raise invalid
@@ -71,7 +72,12 @@ def reconcile(db: sqlite3.Connection, attempt_id: str, evidence: dict) -> str:
         if (json.loads(item["usage"]) != evidence["usage"]
                 or storage.verify_manifest(home / "jobs", [dict(item)])):
             raise invalid
-    if evidence["files"] != files:
+    # The fixed operation can leave at most one undelivered clip. A local
+    # attestation never substitutes for verification of an existing upload.
+    local = evidence.get("local_files", [])
+    if (evidence["files"] != files or not isinstance(local, list)
+            or len(local) > 1 or (item and local)
+            or any(not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value) for value in local)):
         raise invalid
     db.execute("UPDATE compute_attempt SET reserved=0,state='reconciled' WHERE id=?", (attempt_id,))
     return "reconciled"

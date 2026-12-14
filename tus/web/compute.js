@@ -22,8 +22,11 @@ function accounting(row, a) {
     node("p", a.sha256 ? "Stored SHA-256 · " + a.sha256 : "No file received"),
     confirmation(row, "job.reconcile", "Release reservation", data => ({attempt, evidence: {
       terminated: data.has("terminated"), process: data.get("process"), files: a.sha256 ? [a.sha256] : [],
+      local_files: data.get("local")?.trim() ? [data.get("local").trim().toLowerCase()] : [],
       usage: {cpu_ns: Number(data.get("cpu")), memory_bytes: Number(data.get("memory")), cost: 0, paid_calls: 0}
     }}), field("Process receipt reference and file checks", "process"),
+    a.sha256 ? "" : field("Local partial SHA-256 if delivery is impossible (leave blank only if no output)",
+      "local", "", "text", false),
     field("Measured CPU nanoseconds", "cpu", usage.cpu_ns ?? "", "number"),
     field("Peak memory in bytes", "memory", usage.memory_bytes ?? "", "number"),
     field("I verified termination or no launch, all files, zero cost and zero paid calls", "terminated", false, "checkbox")));
