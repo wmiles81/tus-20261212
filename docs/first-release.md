@@ -2,6 +2,8 @@
 
 Use **TUS** in your home Applications folder or open [the local Desk](http://127.0.0.1:8765/) on the same Mac. The app uses its own WebKit storage. Each browser profile needs its own code. Keep the checkout drive mounted and trusted. The service runs this checkout directly and the clients share one registry in `~/Library/Application Support/TUS`. Keep that directory private and outside sync. Never forward the port or expose it remotely.
 
+[Historical trailer review](local-desk.md) · [Private access](private-access.md) · [Phones and tablets](mobile.md) · [Supervised computing](compute.md)
+
 ## First setup
 
 In Terminal, change to the checkout root. On Coltrane run
@@ -26,7 +28,7 @@ bash clients/mac/package.sh stop
 bash clients/mac/package.sh start
 ```
 
-**If you already have a working Owner session and confirmation passphrase**, use **Access** from that Desk. Issue an Owner code with a distinct device name and the confirmation passphrase. Enter the code in the new client within five minutes. Skip terminal pairing. Terminal recovery replaces existing sessions.
+**If you already have a working Owner session and confirmation passphrase**, use **Access** from that Desk. Choose **owner** for full management, enter a distinct device name and reuse the registered **Machine ID** on the same Mac. Enter the Owner confirmation passphrase and select **Create pairing code**. Enter the code in the new client within five minutes. Skip terminal pairing. Terminal recovery replaces existing sessions.
 
 **For a new Owner only**, keep the service stopped and use a private terminal without recording. Run the commands one at a time.
 
@@ -39,7 +41,7 @@ open "$HOME/Applications/TUS.app"
 
 1. Save the recovery secret offline, separate from backups. Keep the five-minute pairing code handy.
 2. At the passphrase prompts, enter the recovery secret and choose a separate confirmation passphrase of 12–512 characters. Never put secrets in shell commands, logs or chat.
-3. Wait for the ready message. In **Pair this browser** enter only the pairing code. In the app this pairs the app itself. Use **Setup and pairing** in its toolbar for help.
+3. Wait for the ready message. In **Pair this browser** enter only the pairing code and choose **Open Executive Desk**. In the app this pairs the app itself. Use **Setup and pairing** in its toolbar for help.
 4. Use **Access** to pair a separate Owner browser. After issuing a brief, pair an operator in another profile with just that commission selected. Keep the Owner passphrase private.
 
 If the initial code expires before first use, stop the service, repeat `pair`, then start again. If all trusted sessions are lost, stop, run `pair` with the offline recovery secret, start, redeem the code and enroll the other profiles again. To replace a forgotten passphrase, use `passphrase` while stopped with the recovery secret. Keep these operations on Coltrane.
@@ -52,7 +54,7 @@ Run `bash clients/mac/package.sh stop` to unload the service and remove its logi
 
 If login startup fails, check that the drive and environment are available and background items are enabled. Run `stop` before trying the foreground alternative, `~/.venvs/tus/bin/python -m tus serve`. Leave that terminal open, then press Control-C to stop it. After fixing the cause, use `start` to restore login startup. Click **Reconnect** in TUS.
 
-To remove the client, quit and move `~/Applications/TUS.app` to Trash. To update, quit, move the old bundle aside, rebuild, start and verify before discarding the old bundle. Removing the app leaves the registry and WebKit storage intact. Recover locally to replace enrolled sessions if retiring a client. Preserve a verified backup and the corresponding recovery secret.
+To remove the client, quit and move `~/Applications/TUS.app` to Trash. To update, quit, move the old bundle aside, rebuild, start and verify before discarding the old bundle. Removing the app leaves the registry and WebKit storage intact. To retire one client, use **Access** on another management device and choose **Revoke device** under **Enrolled clients**. Confirm the selected client. Preserve a verified backup and the corresponding recovery secret.
 
 ## Work and decisions
 
@@ -60,7 +62,7 @@ Use **New commission** to write the project and question, check all four assignm
 
 In the scoped profile use **Operator log**. Record intent, verify the receipt and refresh immediately before launching in Codex. The open commission checks for changes on focus and every 15 seconds while visible. A change can occur between checks. If launch is blocked, copy unsent notes before refreshing to see the latest log. If the lead leaves, reconcile unfinished specialists before a replacement starts. Record actual dispatch, acknowledgment, return, receipt and review with original evidence, timing, risks, dissent and gaps. Keep one item per line. Review the four specialist returns before the lead recommendation. For a stop, interrupt external work manually and document termination. Retain late returns separately.
 
-Read the exact candidate, variant and linked evidence. Use the browser for binary downloads. **Send back** requests a focused revision. Preserve earlier versions. In a paired Owner session, acknowledge each advisory and confirm the selected revision, variant and purpose. A verdict uses the authenticated session. The confirmation passphrase is for issuing pairing codes in **Access**. If the page loses contact, leave it open and retry the receipt lookup. Check history before any new submission. Nothing queues offline. Approval records a decision only. CL01 stays historical.
+Read the exact candidate, variant and linked evidence. Use the browser for binary downloads. **Send back** requests a focused revision. Preserve earlier versions. In a paired Owner session, acknowledge each advisory and confirm the selected revision, variant and purpose. A verdict uses the authenticated session. The confirmation passphrase is for issuing pairing codes in **Access**. If the Desk shows **Disconnected**, restore the connection and select **Retry**. Use **Check receipt** for an unconfirmed action. Check history before any new submission. Nothing queues offline. Approval records a decision only. CL01 stays historical.
 
 ## Backup and isolated recovery
 
