@@ -21,7 +21,7 @@ The offices and departments below are proposed. The Last Light entry identifies 
 
 **Market research and competitive intelligence.** Analysts can originate a research question, choose comparable titles and challenge a campaign premise. They combine a defined marketplace and reader segment with dated observations. Books, Marketing and Finance receive the evidence, contrary findings, uncertainty and next check date.
 
-Include **KDSPY** in Amazon research briefs. Chrome listed the extension on 13 December 2026. A live query in this setup remains unverified. Record the marketplace, query or category, collection date and matching ASINs. Label sales estimates and flag missing or stale evidence before anyone relies on it. Assess Author OS and Fossick for organizing the findings.
+Include **KDSPY** in Amazon research briefs. Follow the [14 December manual check](Services.md#worked-example--discovery-and-kdspy). Record the marketplace, query or category, collection date and matching ASINs. Label sales estimates and flag personalized prices and missing or stale evidence before anyone relies on it. Assess Author OS and Fossick for organizing the findings.
 
 ## Book Development
 
@@ -30,6 +30,8 @@ Include **KDSPY** in Amazon research briefs. Chrome listed the extension on 13 D
 ## Publishing
 
 **Editorial production, design and distribution.** Copy editors, proofreaders, cover designers and production editors choose edition specifications within the brief. Use the selected text, rights record and retailer requirements to prepare proofs, covers, metadata and distribution files. Send substantive story changes back to Book Development. Give Marketing the approved product details and the Owner a release checklist. Assess FormatWright and OQP Manager.
+
+**Internal proof · 14 December 2026.** Publishing compared a private, full-length HTML proof of *Pride and Prejudice* with Project Gutenberg #1342. The text matched after whitespace normalization, all 61 chapters appeared in order and all 71 internal links resolved. Physical reader checks, accessibility review and release approval remain open. The trial used neither FormatWright nor OQP Manager.
 
 ## Major Studio
 
@@ -62,3 +64,5 @@ The [Claire and Lucy performance test](../Last-Light/Claire-and-Lucy/README.md) 
 ## Research and Development
 
 **Experiments and feasibility studies.** Researchers select a comparison method, cost limit within the authorized allowance and stopping condition. A sponsor supplies the question and current baseline. Return reproducible evidence, costs, limitations and a recommendation to adopt, revise or stop. Software Development can then scope integration. The [FAtiMA trial](../Last-Light/Lamp-House-Pilot/README.md) tested resident recall. REA and local models are further candidates for bounded experiments.
+
+The separate [reader experiment proposal](Reader-Experiments.md) asks whether a simulator can distinguish two pitches. No experiment ran. Reader demand remains unmeasured.

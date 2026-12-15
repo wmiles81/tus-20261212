@@ -83,7 +83,8 @@ If the market evidence expires, the [service failure procedure](Charter.md#when-
 ## Current evidence
 
 - **Last Light** has a [documented crew and review cut](../Last-Light/Claire-and-Lucy/README.md). Perry Nance handled intake and producer review. The Owner’s creative selection is open.
-- **Discovery** has a confirmed browser resource. On 13 December 2026 Chrome listed KDSPY in its Extensions menu. A live query through this session and a TUS connection remain unverified.
+- **Discovery** matched four Kindle listings by ASIN in [one manual KDSPY search](Services.md#worked-example--discovery-and-kdspy) on 14 December 2026. Automatic import into TUS remains unverified.
+- **Publishing** checked all 61 chapters and 71 internal links in a [private HTML reading proof](Divisions.md#publishing). Release remains open.
 - **Major Studio** has [production roles to evaluate](../sessions/2026-12-13_tus-coltrane-handoff_v1/source-material/OQP-Productions/agents/README.md) and [craft benchmarks](../Last-Light/Last-Light_Studio-Benchmarks_v1.md). Its staffing and production capacity require independent evidence.
 - **Community research** has a [local recall experiment](../Last-Light/Lamp-House-Pilot/README.md). County-wide simulation and its operating cost remain open.
 

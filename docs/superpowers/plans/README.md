@@ -13,6 +13,12 @@ Start with the [Mac and browser guide](../../first-release.md). The original pla
 | [5 · Computing resources](2026-12-13-tus-05-compute.md) | [Supervised runs](../../compute.md) over HTTP and private TLS loopback on one Mac produced twelve matching clips. An Android tablet emulator requested a stop during a connection failure. | Repeat across Macs and verify stop from a physical device. Unattended operation remains disabled. |
 | [6 · Illustrated County](2026-12-13-tus-06-county.md) | Verified the v2 artwork and matching revisions through the Desk, directory and workplaces. | Witness accessible navigation with the Owner. Social simulation stays off. |
 
+## Operational checks · 14 December 2026
+
+- **Operator log** in `6bc32ce` guides the operator to the next step after a confirmed receipt. Use **Refresh before launch** after recording intent. The operator still launches workers and submits each event manually.
+- **Live C1** has five reviewed attempts and no Owner decision. The isolated trial’s approval applies only to that trial. The [Owner walkthrough](../../first-release.md#private-acceptance-exercise), second Mac and physical mobile checks remain open.
+- **Separate division checks** cover a [private full-length reading proof](../../../Commons/Divisions.md#publishing) and [one manual KDSPY query](../../../Commons/Services.md#worked-example--discovery-and-kdspy). Neither changed C1 or authorized release. [Reader experiments](../../../Commons/Reader-Experiments.md) remain a proposal.
+
 ## Engineering choices
 
 Use a single Python service with FastAPI and SQLite on Coltrane. Share the browser interface across the Mac and installed mobile clients so that the same record and permission checks govern every route. Start with loopback access. Require private encrypted transport and device enrollment before extending access off the host. These are implementation choices within the approved design.

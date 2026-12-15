@@ -19,9 +19,9 @@ The [original inventory](../sessions/2026-12-13_tus-village-people-conversation_
 
 | Division and evidence to date | Dependencies and first permitted exchange to test | A working connection would demonstrate |
 | --- | --- | --- |
-| **Discovery** · [KDSPY installed](Directory.md#current-evidence) | Technology Services checks access. Discovery supplies Business Intelligence with one dated Amazon sample. | A reviewer matches the marketplace, query or category, date and ASINs to the source and can identify estimated sales. |
+| **Discovery** · [Manual KDSPY query checked](Services.md#worked-example--discovery-and-kdspy) | Technology Services checks access. Discovery supplies Business Intelligence with one dated Amazon sample. | A reviewer matches the marketplace, query or category, date and ASINs to the source and can identify estimated sales. |
 | **Book Development** · Candidate | Library supplies a permitted passage and continuity notes to the Living Writing Environment or Story Graph. | A returned continuity finding points to the exact revision and passage. The original remains unchanged. |
-| **Publishing** · Candidate | Rights and Library supply a cleared sample and edition specifications for FormatWright. | QA reopens a proof, verifies chapter order and metadata, and traces the proof to the supplied text. |
+| **Publishing** · [Internal HTML proof checked](Divisions.md#publishing) · FormatWright remains a candidate | Rights and Library supply a cleared sample and edition specifications for FormatWright. | QA reopens a proof, verifies chapter order and metadata, and traces the proof to the supplied text. |
 | **Major Studio** · [Roles available](../sessions/2026-12-13_tus-coltrane-handoff_v1/source-material/OQP-Productions/agents/README.md) | Rights clears a scene for adaptation assessment. A producer uses the OQP brief to return a treatment and a production estimate to Finance. | A reviewer traces each proposed scene to its source and distinguishes cleared assets from permissions still needed. Production remains a separate test. |
 | **Last Light Studios** · [Trailer performance test](../Last-Light/Claire-and-Lucy/README.md) | Perry receives a trailer brief and approved spoiler boundary. Library supplies cleared media references for FilmCraft and LTX. | Editorial reopens the trailer project, verifies linked media and cut timing, and checks the candidate against the spoiler boundary. |
 | **Audio & Music** · Voice files tested within Last Light (local `Sol-Audition_v1.md`) | Rights and a commissioning editor supply a cleared cue and timebase for a SoundCraft trial. | The editor imports the isolated tracks and verifies timing, channel layout and exact cue length against the reference. |
@@ -32,7 +32,7 @@ The [original inventory](../sessions/2026-12-13_tus-village-people-conversation_
 
 ## When the connection fails
 
-**Discovery on Coltrane.** The dedicated browser access host was unavailable during the VS Code check. Desktop control could inspect Chrome’s Extensions menu and confirm KDSPY was listed. A live KDSPY query and automatic ingestion into TUS remain **unknown**. An authorized manual sample could support a specific decision while the direct connection remains unverified.
+**Discovery.** The 13 December check confirmed installation only. On 14 December 2026 a manual KDSPY search returned four identifiable Kindle listings. Automatic ingestion into TUS and current connection health remain **unknown**. The sample stayed outside C1.
 
 Follow the [service failure procedure](Services.md#escalate-a-missed-obligation). Mark an observed failure **failed** and overdue evidence **stale**. If the monitor misses its own report or its check cannot be verified, the Owner sees monitoring as **unknown** independently of the last successful result. The Inspector General can alert the Owner through the dotted line. Restore confidence by repeating the failed operation and reviewing affected decisions with each consumer.
 

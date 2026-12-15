@@ -13,10 +13,11 @@ The Creative County brings independent creative businesses together under one Ow
 | [Operating divisions](Commons/Divisions.md) | Mandates, department leads, dependencies and tools |
 | [Residents](Commons/Residents.md) | Identity, professional assignments and work history |
 | [County life](Commons/County.md) | Communities, relationships and the cost of activity between visits |
+| [Reader experiments](Commons/Reader-Experiments.md) | Separate R&D proposal for testing whether a simulator can distinguish two book pitches |
 
 ## Discovery · Market analytics
 
-Discovery’s Amazon book research tools include the **KDSPY browser extension**. On 13 December 2026, we confirmed installation in Chrome. A live analytics query remains unverified. When comparing titles or assessing demand, record the marketplace, search term or category, and date alongside the results. Label KDSPY sales figures as estimates.
+On 14 December 2026, Discovery manually checked the **KDSPY browser extension** against the Amazon.com US Kindle Store search `pride and prejudice jane austen`. Four listings matched by ASIN. Sales and revenue are estimates, and prices may be personalized. [Recheck before reuse](Commons/Services.md#worked-example--discovery-and-kdspy). This separate trial supplied no evidence to C1 and granted no approval.
 
 ## Studio responsibilities
 

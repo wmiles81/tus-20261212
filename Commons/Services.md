@@ -36,6 +36,8 @@ The Owner’s view should compare the last oversight report with its expected ar
 
 ### Worked example · Discovery and KDSPY
 
-Chrome listed the KDSPY extension on 13 December 2026. A live analytics query remains unverified, so the research capability starts at **unknown**. Technology Services checks access. Discovery supplies a dated marketplace and query or category, matching titles, source evidence and clearly labelled sales estimates. Business Intelligence checks whether the sample supports the proposed forecast.
+**Last successful check · 14 December 2026.** Discovery manually matched four KDSPY results by ASIN for the Amazon.com US Kindle Store query `pride and prejudice jane austen`. Prices may be personalized. Sales and revenue are third-party estimates. This single check establishes neither ongoing service health nor demand.
+
+If the sample remains in use, recheck those ASINs on 21 December 2026 or before a pricing decision, whichever comes first. Technology Services checks access. Business Intelligence assesses whether the evidence supports a forecast.
 
 If the sample expires, Marketing can draft campaign alternatives while Finance flags the forecast for review. The Chief of Staff identifies the investment decision that depends on it. Restoration requires a usable sample and a fresh assessment of the forecast. Reopening the extension alone leaves that decision unresolved.
