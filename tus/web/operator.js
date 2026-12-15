@@ -126,19 +126,27 @@ function eventForm(row, task, attempt, event, reference = "") {
 
 export function exchange(row, closed) {
   const held = closed || row.stop || row.attempts.some(a => a.needs_interruption);
+  const canUpload = session.allowed_actions.includes("evidence.upload");
+  const missing = ["attempt.dispatch", "evidence.upload"].filter(action => !session.allowed_actions.includes(action));
   const heading = node("h2", "Operator log");
   heading.tabIndex = -1;
   workspace.querySelector("nav.destinations")?.append(button("Operator log", () => {
     heading.focus();
     heading.scrollIntoView();
   }));
-  const panel = node("section", heading,
-    node("p", held ? "Do not launch. Interrupt workers and editors manually. Record confirmed terminations below." : "Record intent before dispatch in Codex. Check for a stop before launching. Attach separate evidence for each event."));
+  const instructions = node("p", "Record intent before dispatch in Codex. Check for a stop before launching. Attach separate evidence for each event.");
+  if (held) instructions.textContent = "Do not launch. Interrupt workers and editors manually. Record confirmed terminations below.";
+  else if (missing.length) {
+    instructions.className = "warning";
+    instructions.textContent = "Do not launch. This device cannot record dispatch. Ask the Owner for " + missing.join(" and ") + " permission.";
+  }
+  const panel = node("section", heading, instructions);
   const current = new Map(row.attempts.filter(a => a.current).map(a => [a.task, a]));
   const lead = current.get("chief");
   const fresh = a => a && a.device === session.device && !a.interrupted && a.status !== "unknown" && !a.freshness;
   const remaining = row.tasks.filter(t => t.id !== "chief" && current.get(t.id)?.state !== "reviewed");
   const steps = new Map();
+  const inherited = new Set();
   for (const task of row.tasks) {
     const attempt = current.get(task.id);
     const name = names[task.resident];
@@ -150,7 +158,7 @@ export function exchange(row, closed) {
       const events = attempt.interrupted ? ["reconcile"] : transitions[attempt.state];
       if (attempt.device === session.device || attempt.interrupted) {
         for (const event of events) {
-          if (!session.allowed_actions.includes("attempt." + event)) continue;
+          if (!canUpload || !session.allowed_actions.includes("attempt." + event)) continue;
           if (event === "return" && task.id === "chief" && remaining.length) {
             entry.append(node("p", "Review all specialist contributions before recording the lead return."));
             continue;
@@ -163,13 +171,19 @@ export function exchange(row, closed) {
         }
       } else entry.append(node("p", "Reserved on another device."));
     } else if (session.allowed_actions.includes("attempt.intent") && !held && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
-      entry.append(eventForm(row, task.id, null, "intent", fresh(lead) ? lead.session : ""));
-      steps.set(task.id, {entry, label: name + " · " + labels.intent});
+      const intent = eventForm(row, task.id, null, "intent", fresh(lead) ? lead.session : "");
+      const reference = intent.elements.session;
+      if (reference.value) {
+        inherited.add(reference);
+        reference.oninput = () => inherited.delete(reference);
+      }
+      entry.append(intent);
+      if (!missing.length) steps.set(task.id, {entry, label: name + " · " + labels.intent});
     } else entry.append(node("p", "Dispatch unavailable. Specialists require a working lead."));
   }
   const late = row.attempts.filter(a => a.device === session.device &&
     (!a.current || a.interrupted || ["returned", "received", "reviewed", "blocked"].includes(a.state)));
-  if (late.length && session.allowed_actions.includes("attempt.return")) panel.append(group("Late returns · Excluded from review",
+  if (late.length && canUpload && session.allowed_actions.includes("attempt.return")) panel.append(group("Late returns · Excluded from review",
     ...late.map(a => group(names[a.resident] + " / " + a.number + " · " + a.id, eventForm(row, a.task, a, "return")))));
 
   let guidance;
@@ -180,7 +194,9 @@ export function exchange(row, closed) {
     const choose = (attempt === lead && receipt.action === "attempt.ack") ||
       (attempt !== lead && receipt.action === "attempt.review");
     const tasks = choose ? (remaining.length ? remaining.map(t => t.id) : ["chief"]) : [attempt.task];
-    const choices = tasks.map(id => steps.get(id)).filter(Boolean);
+    // A dispatch check must use that worker's own confirmed intent.
+    const choices = tasks.map(id => steps.get(id)).filter(step => step &&
+      (step.attempt?.state !== "dispatch pending" || step.attempt === attempt));
     if (!choices.length) return;
 
     const title = node("h3", "Next · Choose a specialist");
@@ -215,6 +231,10 @@ export function exchange(row, closed) {
   // Time can invalidate an otherwise unchanged receipt. Keep other workers'
   // controls and any unsent evidence available while retiring this suggestion.
   function checkGuidance(attempts) {
+    if (inherited.size && !fresh(attempts.find(a => a.current && a.id === lead.id && a.state === "working"))) {
+      for (const reference of inherited) if (reference.value === lead.session) reference.value = "";
+      inherited.clear();
+    }
     if (!guidance?.prompt.isConnected) return;
     const {prompt, attempt, choices} = guidance;
     const watched = [lead, attempt, ...choices.map(c => c.attempt).filter(Boolean)];

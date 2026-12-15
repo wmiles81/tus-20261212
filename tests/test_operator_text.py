@@ -344,3 +344,93 @@ def test_failed_session_load_retires_guidance(operator_page, run, navigate):
     expect(page.get_by_text("Do not launch", exact=False).first).to_be_visible()
     expect(page.get_by_role("button", name="Record dispatch")).to_be_disabled()
     assert run.read()["version"] == 2
+
+
+@pytest.mark.parametrize("missing", ["evidence.upload", "attempt.dispatch"])
+def test_intent_without_dispatch_permissions(operator_page, run, passphrase, missing):
+    from uuid import uuid4
+
+    page = operator_page
+    devices = run.owner.get("/api/devices").json()["devices"]
+    device = next(d for d in devices if d["label"] == "desk")
+    actions = ["read", "attempt.intent", "attempt.dispatch", "evidence.upload"]
+    actions.remove(missing)
+    body = dict(action="device.set", target=device["id"], version=device["version"],
+                request_id=uuid4().hex, payload=dict(scope=["C1"], ceiling=actions))
+    assert run.owner.post("/api/confirm", json=dict(command=body, passphrase=passphrase)).is_success
+    assert run.owner.post("/api/commands", json=body).is_success
+    page.reload()
+    page.locator("summary").filter(has_text="Chief of Staff").first.click()
+    page.get_by_label("Session reference").fill("trial")
+    page.get_by_role("button", name="Record intent").click()
+    expect(page.locator("#notice")).to_contain_text("attempt.intent")
+    expect(page.get_by_role("button", name="Refresh before launch")).to_have_count(0, timeout=1200)
+    expect(page.get_by_text("Do not launch", exact=False)).to_contain_text(missing, timeout=1200)
+    expect(page.locator("summary").filter(has_text="Record dispatch")).to_have_count(0)
+    assert run.read()["version"] == 2
+
+
+def _operator_lead(page):
+    page.locator("summary").filter(has_text="Chief of Staff").first.click()
+    page.get_by_label("Session reference").fill("trial")
+    page.get_by_role("button", name="Record intent").click()
+    page.get_by_label("Actual worker path").fill("/root/lead")
+    page.get_by_label("Paste Markdown").filter(visible=True).fill("dispatch")
+    page.get_by_role("button", name="Record dispatch").click()
+    expect(page.locator("#notice")).to_contain_text("attempt.dispatch")
+    page.get_by_label("Paste Markdown").filter(visible=True).fill("ack")
+    page.get_by_role("button", name="Record acknowledgment").click()
+    expect(page.locator("#notice")).to_contain_text("attempt.ack")
+
+
+def test_inherited_references_expire_after_reload(operator_page, run, monkeypatch):
+    from datetime import timedelta
+    from tus import attempts
+
+    page = operator_page
+    _operator_lead(page)
+    page.reload()
+    page.locator("summary").filter(has_text="Discovery").first.click()
+    page.get_by_label("Session reference").filter(visible=True).fill("operator edit")
+    page.locator("summary").filter(has_text="Finance").first.click()
+    refs = page.get_by_label("Session reference").filter(visible=True)
+    expect(refs.last).to_have_value("trial")
+
+    class Future(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(minutes=46)
+
+    monkeypatch.setattr(attempts, "datetime", Future)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(refs.last).to_have_value("", timeout=1800)
+    expect(refs.first).to_have_value("operator edit")
+    assert run.read()["version"] == 4
+
+
+def test_review_does_not_open_another_pending_dispatch(operator_page, run):
+    page = operator_page
+    _operator_lead(page)
+    page.get_by_role("button", name="Discovery · Record intent").click()
+    page.get_by_role("button", name="Record intent", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("attempt.intent")
+    for task in ("book-development", "marketing"):
+        run.start(task)
+        run.finish(task)
+    page.reload()
+    page.locator("summary").filter(has_text="Finance").first.click()
+    page.get_by_role("button", name="Record intent", exact=True).click()
+    page.get_by_label("Actual worker path").filter(visible=True).fill("/root/finance")
+    for action, label in [("dispatch", "dispatch"), ("ack", "acknowledgment"), ("return", "return"),
+                          ("receipt", "receipt"), ("review", "review")]:
+        if action == "return":
+            page.get_by_label("Usage and charges").filter(visible=True).fill("zero")
+        if action == "review":
+            page.get_by_label("Lead review").fill("checked")
+        page.get_by_label("Paste Markdown").filter(visible=True).fill(action)
+        page.get_by_role("button", name="Record " + label, exact=True).click()
+        expect(page.locator("#notice")).to_contain_text("attempt." + action)
+    expect(page.locator(".operator-next")).to_have_count(0, timeout=1800)
+    page.locator("summary").filter(has_text="Discovery").first.click()
+    page.locator("summary").filter(has_text="Record dispatch").click()
+    expect(page.get_by_label("Actual worker path")).to_be_visible()
