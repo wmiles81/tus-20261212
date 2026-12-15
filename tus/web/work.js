@@ -180,7 +180,7 @@ export async function openCommission(id, rows) {
   proposals(panel, row);
   let follow;
   if (session.role === "operator" && session.allowed_actions.some(a => a.startsWith("attempt."))) {
-    const {panel: log, followReceipt} = exchange(row, closed(row));
+    const {panel: log, followReceipt, checkGuidance} = exchange(row, closed(row));
     follow = followReceipt;
     panel.append(log);
     watchDispatch(panel, async () => {
@@ -190,6 +190,7 @@ export async function openCommission(id, rows) {
         const stops = fresh.attempts.filter(a => a.needs_interruption).map(a => names[a.resident]);
         return (fresh.stop || fresh.status) + (stops.length ? " · Interrupt manually · " + stops.join(", ") : "");
       }
+      checkGuidance(fresh.attempts);
     }, reason => {
       dispatch.className = "warning";
       dispatch.setAttribute("role", "alert");

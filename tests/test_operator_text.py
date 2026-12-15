@@ -256,3 +256,91 @@ def test_late_return_has_no_next_step(operator_page, run):
     expect(page.locator("#notice")).to_contain_text("attempt.return")
     expect(page.locator("details[open]")).to_have_count(0)
     assert run.read()["attempts"][0]["events"][-1]["late"]
+
+
+@pytest.mark.parametrize("expired", ["lead", "specialist", "evidence"])
+def test_guidance_expires_without_version_change(operator_page, run, monkeypatch, expired):
+    from datetime import timedelta
+    from tus import attempts
+
+    page = operator_page
+    page.locator("summary").filter(has_text="Chief of Staff").first.click()
+    page.get_by_label("Session reference").fill("trial")
+
+    def submit(action, label, minutes=120):
+        form = page.locator("form:visible").filter(has=page.get_by_role("button", name=label, exact=True))
+        if action != "intent":
+            form.get_by_label("Paste Markdown").fill(action)
+        form.get_by_label("Next check").fill(page.evaluate(
+            """minutes => { const d = new Date(Date.now() + minutes * 60000);
+                return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }""", minutes))
+        form.get_by_role("button", name=label).click()
+        expect(page.locator("#notice")).to_contain_text("attempt." + action)
+
+    submit("intent", "Record intent")
+    page.get_by_label("Actual worker path").fill("/root/chief")
+    submit("dispatch", "Record dispatch")
+    submit("ack", "Record acknowledgment", 45 if expired == "lead" else 120)
+    page.get_by_role("button", name="Discovery · Record intent").click()
+    submit("intent", "Record intent", 45 if expired == "specialist" else 120)
+    page.get_by_role("button", name="Refresh before launch").click()
+    expect(page.get_by_text("Launch manually in Codex", exact=False)).to_be_visible()
+    label = "Record dispatch"
+    if expired == "evidence":
+        page.get_by_label("Actual worker path").fill("/root/discovery")
+        submit("dispatch", "Record dispatch")
+        submit("ack", "Record acknowledgment")
+        page.get_by_label("Usage and charges").fill("zero")
+        page.get_by_label("Evidence expiry").fill(page.get_by_label("Next check").filter(visible=True).input_value())
+        submit("return", "Record return")
+        label = "Record receipt"
+
+    notes = page.get_by_label("Paste Markdown").filter(visible=True)
+    notes.fill("unsent")
+    version = run.read()["version"]
+
+    class Future(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(minutes=46)
+
+    monkeypatch.setattr(attempts, "datetime", Future)
+    with page.expect_response("**/api/commissions/C1") as refreshed:
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+    assert refreshed.value.json()["version"] == version
+    expect(page.get_by_role("button", name=label, exact=True)).to_be_disabled(timeout=1800)
+    expect(page.get_by_text("Launch manually in Codex", exact=False)).to_have_count(0)
+    expect(page.locator(".operator-next")).to_have_count(0)
+    expect(notes).to_have_value("unsent")
+    if expired != "lead":
+        page.locator("summary").filter(has_text="Finance").first.click()
+        expect(page.get_by_role("button", name="Record intent", exact=True)).to_be_enabled()
+    page.reload()
+    page.locator("summary").filter(has_text="Discovery").first.click()
+    page.locator("summary").filter(has_text=label).first.click()
+    expect(page.get_by_role("button", name=label, exact=True)).to_be_enabled()
+    assert run.read()["version"] == version
+
+
+@pytest.mark.parametrize("navigate", [True, False], ids=["navigation", "refresh"])
+def test_failed_session_load_retires_guidance(operator_page, run, navigate):
+    page = operator_page
+    page.locator("summary").filter(has_text="Chief of Staff").first.click()
+    page.get_by_label("Session reference").fill("trial")
+    page.get_by_role("button", name="Record intent").click()
+    refresh = page.get_by_role("button", name="Refresh before launch")
+    expect(refresh).to_be_visible()
+    if navigate:
+        refresh.click()
+        expect(page.get_by_text("Launch manually in Codex", exact=False)).to_be_visible()
+    expect(page.get_by_text("Do not launch", exact=False)).to_have_count(0)
+    page.route("**/api/session", lambda route: route.abort())
+    if navigate:
+        page.evaluate("location.hash = 'desk'")
+    else:
+        refresh.click()
+    expect(page.locator("#error")).to_be_visible()
+    expect(page.locator(".operator-next")).to_have_count(0, timeout=1500)
+    expect(page.get_by_text("Do not launch", exact=False).first).to_be_visible()
+    expect(page.get_by_role("button", name="Record dispatch")).to_be_disabled()
+    assert run.read()["version"] == 2

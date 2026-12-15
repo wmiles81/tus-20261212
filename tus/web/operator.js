@@ -158,7 +158,7 @@ export function exchange(row, closed) {
           const detail = group(labels[event], eventForm(row, task.id, attempt, event));
           entry.append(detail);
           if (fresh(attempt) && event === events[0] && !["reconcile", "block"].includes(event)) {
-            steps.set(task.id, {entry, detail, label: name + " · " + labels[event]});
+            steps.set(task.id, {entry, detail, attempt, label: name + " · " + labels[event]});
           }
         }
       } else entry.append(node("p", "Reserved on another device."));
@@ -172,6 +172,7 @@ export function exchange(row, closed) {
   if (late.length && session.allowed_actions.includes("attempt.return")) panel.append(group("Late returns · Excluded from review",
     ...late.map(a => group(names[a.resident] + " / " + a.number + " · " + a.id, eventForm(row, a.task, a, "return")))));
 
+  let guidance;
   function followReceipt(receipt, text, refresh) {
     if (held || !fresh(lead) || receipt.target !== row.id || receipt.version !== row.version) return;
     const attempt = [...current.values()].find(a => a.events.at(-1)?.request_id === receipt.request_id);
@@ -188,7 +189,10 @@ export function exchange(row, closed) {
     const controls = styled("div", "controls");
     prompt.append(controls);
     panel.querySelector("p").after(prompt);
-    function show({entry, detail, label}) {
+    guidance = {prompt, attempt, choices};
+    function show(choice) {
+      guidance.choices = [choice];
+      const {entry, detail, label} = choice;
       controls.replaceChildren();
       title.textContent = "Next · " + label;
       prompt.after(entry);
@@ -208,5 +212,24 @@ export function exchange(row, closed) {
     }
     heading.scrollIntoView();
   }
-  return {panel, followReceipt};
+  // Time can invalidate an otherwise unchanged receipt. Keep other workers'
+  // controls and any unsent evidence available while retiring this suggestion.
+  function checkGuidance(attempts) {
+    if (!guidance?.prompt.isConnected) return;
+    const {prompt, attempt, choices} = guidance;
+    const watched = [lead, attempt, ...choices.map(c => c.attempt).filter(Boolean)];
+    const expired = watched.find(a => !fresh(attempts.find(b => b.current && b.id === a.id)));
+    if (!expired) return;
+    if (choices.length === 1 && (expired === lead || expired === choices[0].attempt)) {
+      const choice = choices[0];
+      const submit = (choice.detail || choice.entry).querySelector("button[type=submit]");
+      submit.dataset.expired = "";
+      submit.disabled = true;
+    }
+    const warning = styled("p", "warning", "Do not launch. Check-in or evidence out of date for " +
+      names[expired.resident] + ". Save unsent notes before Refresh.");
+    warning.setAttribute("role", "alert");
+    prompt.replaceWith(warning);
+  }
+  return {panel, followReceipt, checkGuidance};
 }

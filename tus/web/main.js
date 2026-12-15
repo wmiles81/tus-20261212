@@ -368,7 +368,8 @@ function holdDispatch(reason) {
 
 function lockCommands() {
   for (const button of workspace.querySelectorAll("button[data-command]")) {
-    button.disabled = suspended || sending || !error.hidden || !navigator.onLine || Boolean(permission?.stale);
+    button.disabled = suspended || sending || !error.hidden || !navigator.onLine ||
+      Boolean(permission?.stale) || button.hasAttribute("data-expired");
   }
 }
 
@@ -516,7 +517,12 @@ export async function load(requestId = null, returning = false, {receipt, checke
   if (document.hidden || (suspended && !returning)) return;
   suspended = false;
   const current = ++generation;
-  permission = null;
+  // Keep the old log's warning handler until its replacement is available.
+  if (permission) {
+    permission = {warn: permission.warn, stale: true};
+    workspace.querySelector(".operator-next")?.remove();
+    lockCommands();
+  }
   try {
     const principal = await api("/api/session");
     if (current !== generation) return;
@@ -541,6 +547,7 @@ export async function load(requestId = null, returning = false, {receipt, checke
     const desk = await api("/api/desk");
     const work = await import("./work.js");
     if (current !== generation) return;
+    permission = null;
     const target = location.hash.slice(1) || "desk";
     const owner = session.role === "owner";
     const historical = owner && !session.scope && (target === "evidence" || route.some(([id]) => id === target));
@@ -637,7 +644,7 @@ async function heartbeat() {
     const fresh = await api("/api/session");
     if (current !== generation || token !== beat) return;
     if (fresh.device !== session.device || fresh.version !== session.version) return load();
-    if (watching) {
+    if (watching?.check) {
       const reason = await watching.check();
       if (current === generation && token === beat && reason) holdDispatch(reason);
     }
