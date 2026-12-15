@@ -1,4 +1,4 @@
-import {node, session, form, field, command, group, styled} from "./main.js";
+import {node, session, form, field, command, group, styled, workspace, button} from "./main.js";
 import {names} from "./agents.js";
 
 const labels = {
@@ -41,52 +41,172 @@ function handoff(data, checks) {
   return result;
 }
 
-function eventForm(row, task, attempt, event) {
+function nextCheck() {
+  const label = field("Next check · local time", "next", "", "datetime-local");
+  const input = label.querySelector("input");
+  const notice = node("small");
+  notice.setAttribute("role", "alert");
+  // Keep the instant behind the displayed wall time through a repeated DST hour.
+  let target;
+  function renew() {
+    target = new Date(Date.now() + 45 * 60000);
+    input.value = new Date(target.getTime() - target.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+  renew();
+  input.oninput = () => {
+    target = null;
+    notice.textContent = "";
+  };
+  function read() {
+    if (!target) return new Date(input.value).toISOString();
+    if (target.getTime() > Date.now()) return target.toISOString();
+    renew();
+    notice.textContent = "Next check expired. Review the new time 45 minutes from now, then submit again.";
+    input.focus();
+  }
+  return {label, notice, read};
+}
+
+function eventForm(row, task, attempt, event, reference = "") {
   const checks = row.brief.required_checks;
-  const fields = [field("Next check · local time", "next", "", "datetime-local"),
+  const next = nextCheck();
+  const fields = [next.label, next.notice,
     optional("Observed · local time, defaults to now", "observed", "datetime-local")];
-  if (event === "intent") fields.unshift(field("Session reference", "session"), optional("Shared editor key", "editor"));
+  const stem = task + "-" + event;
+  const filename = node("span", stem + ".md");
+  if (event === "intent") fields.unshift(field("Session reference", "session", reference), optional("Shared editor key", "editor"));
   else {
     if (event === "dispatch") fields.unshift(field("Actual worker path under /root/", "path"));
     if (event === "return") fields.unshift(handoffFields(checks));
     if (event === "review") fields.unshift(field(task === "chief" ? "Technical review" : "Lead review", "review", "", "area"));
-    const upload = field("Receipt and evidence files", "files", "", "file");
-    upload.querySelector("input").multiple = true;
-    fields.push(upload);
+    const paste = optional(node("span", "Paste Markdown evidence · ", filename), "markdown", "area");
+    const text = paste.querySelector("textarea");
+    text.spellcheck = false;
+    text.setAttribute("autocorrect", "off");
+    text.setAttribute("autocapitalize", "off");
+    const upload = optional("Receipt and evidence files", "files", "file");
+    const picker = upload.querySelector("input");
+    picker.multiple = true;
+    text.oninput = () => text.setCustomValidity("");
+    picker.onchange = () => {
+      text.setCustomValidity("");
+      picker.setCustomValidity("");
+      const taken = new Set();
+      for (const file of picker.files) {
+        if (taken.has(file.name)) picker.setCustomValidity("Choose files with distinct names. Duplicate file " + file.name);
+        taken.add(file.name);
+      }
+      let name = stem + ".md";
+      for (let i = 2; taken.has(name); i++) name = stem + "-" + i + ".md";
+      filename.textContent = name;
+    };
+    fields.push(node("small", "Paste the original evidence or attach files, or do both."), paste, upload);
   }
-  return form(labels[event], data => {
-    const payload = {task, next_check: new Date(data.get("next")).toISOString()};
+  return form(labels[event], (data, element) => {
+    const next_check = next.read();
+    if (!next_check) return;
+    const files = data.getAll("files").filter(file => file.name);
+    if (attempt) {
+      const text = element.elements.markdown;
+      if (text.value.trim()) files.push(new File([text.value], filename.textContent, {type: "text/markdown;charset=utf-8"}));
+      if (!files.length) {
+        text.setCustomValidity("Paste Markdown evidence or attach a file.");
+        text.reportValidity();
+        return;
+      }
+    }
+    const payload = {task, next_check};
     if (attempt) Object.assign(payload, {attempt: attempt.id, evidence: []});
     if (data.get("observed")) payload.observed_at = new Date(data.get("observed")).toISOString();
     for (const key of ["session", "editor", "path", "review"]) if (data.get(key)) payload[key] = data.get(key);
     if (event === "return") payload.handoff = handoff(data, checks);
-    command(row, "attempt." + event, payload, data.getAll("files"));
+    command(row, "attempt." + event, payload, files);
   }, ...fields);
 }
 
 export function exchange(row, closed) {
   const held = closed || row.stop || row.attempts.some(a => a.needs_interruption);
-  const panel = node("section", node("h2", "Operator log"),
+  const heading = node("h2", "Operator log");
+  heading.tabIndex = -1;
+  workspace.querySelector("nav.destinations")?.append(button("Operator log", () => {
+    heading.focus();
+    heading.scrollIntoView();
+  }));
+  const panel = node("section", heading,
     node("p", held ? "Do not launch. Interrupt workers and editors manually. Record confirmed terminations below." : "Record intent before dispatch in Codex. Check for a stop before launching. Attach separate evidence for each event."));
-  const lead = row.attempts.find(a => a.current && a.task === "chief");
+  const current = new Map(row.attempts.filter(a => a.current).map(a => [a.task, a]));
+  const lead = current.get("chief");
+  const fresh = a => a && a.device === session.device && !a.interrupted && a.status !== "unknown" && !a.freshness;
+  const remaining = row.tasks.filter(t => t.id !== "chief" && current.get(t.id)?.state !== "reviewed");
+  const steps = new Map();
   for (const task of row.tasks) {
-    const attempt = row.attempts.find(a => a.current && a.task === task.id);
-    const summary = names[task.resident] + " · " + (attempt ? attempt.status + " / " + attempt.number : "Unassigned");
+    const attempt = current.get(task.id);
+    const name = names[task.resident];
+    const summary = name + " · " + (attempt ? attempt.status + " / " + attempt.number : "Unassigned");
     const entry = group(summary, node("p", task.deliverable));
     panel.append(entry);
     if (attempt) {
       entry.append(node("small", attempt.id + " · " + attempt.session + " · " + (attempt.path || "No path")));
       const events = attempt.interrupted ? ["reconcile"] : transitions[attempt.state];
       if (attempt.device === session.device || attempt.interrupted) {
-        for (const event of events) if (session.allowed_actions.includes("attempt." + event)) entry.append(group(labels[event], eventForm(row, task.id, attempt, event)));
+        for (const event of events) {
+          if (!session.allowed_actions.includes("attempt." + event)) continue;
+          if (event === "return" && task.id === "chief" && remaining.length) {
+            entry.append(node("p", "Review all specialist contributions before recording the lead return."));
+            continue;
+          }
+          const detail = group(labels[event], eventForm(row, task.id, attempt, event));
+          entry.append(detail);
+          if (fresh(attempt) && event === events[0] && !["reconcile", "block"].includes(event)) {
+            steps.set(task.id, {entry, detail, label: name + " · " + labels[event]});
+          }
+        }
       } else entry.append(node("p", "Reserved on another device."));
     } else if (session.allowed_actions.includes("attempt.intent") && !held && (task.id === "chief" || (lead?.state === "working" && !lead.interrupted))) {
-      entry.append(eventForm(row, task.id, null, "intent"));
+      entry.append(eventForm(row, task.id, null, "intent", fresh(lead) ? lead.session : ""));
+      steps.set(task.id, {entry, label: name + " · " + labels.intent});
     } else entry.append(node("p", "Dispatch unavailable. Specialists require a working lead."));
   }
   const late = row.attempts.filter(a => a.device === session.device &&
     (!a.current || a.interrupted || ["returned", "received", "reviewed", "blocked"].includes(a.state)));
   if (late.length && session.allowed_actions.includes("attempt.return")) panel.append(group("Late returns · Excluded from review",
     ...late.map(a => group(names[a.resident] + " / " + a.number + " · " + a.id, eventForm(row, a.task, a, "return")))));
-  return panel;
+
+  function followReceipt(receipt, text, refresh) {
+    if (held || !fresh(lead) || receipt.target !== row.id || receipt.version !== row.version) return;
+    const attempt = [...current.values()].find(a => a.events.at(-1)?.request_id === receipt.request_id);
+    if (!fresh(attempt) || attempt.events.at(-1).late) return;
+    const choose = (attempt === lead && receipt.action === "attempt.ack") ||
+      (attempt !== lead && receipt.action === "attempt.review");
+    const tasks = choose ? (remaining.length ? remaining.map(t => t.id) : ["chief"]) : [attempt.task];
+    const choices = tasks.map(id => steps.get(id)).filter(Boolean);
+    if (!choices.length) return;
+
+    const title = node("h3", "Next · Choose a specialist");
+    title.tabIndex = -1;
+    const prompt = styled("div", "operator-next", title, node("small", text));
+    const controls = styled("div", "controls");
+    prompt.append(controls);
+    panel.querySelector("p").after(prompt);
+    function show({entry, detail, label}) {
+      controls.replaceChildren();
+      title.textContent = "Next · " + label;
+      prompt.after(entry);
+      entry.open = true;
+      if (detail) detail.open = true;
+      title.focus();
+    }
+    if (tasks.length === 1) show(choices[0]);
+    else {
+      for (const choice of choices) controls.append(button(choice.label, () => show(choice)));
+      title.focus();
+    }
+    if (receipt.action === "attempt.intent") {
+      if (refresh) controls.append(node("strong", "Verify this receipt and refresh immediately before launching in Codex."),
+        button("Refresh before launch", refresh));
+      else controls.append(node("strong", "No stop at last refresh. Launch manually in Codex and record the actual worker path."));
+    }
+    heading.scrollIntoView();
+  }
+  return {panel, followReceipt};
 }

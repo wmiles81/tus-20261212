@@ -178,8 +178,10 @@ export async function openCommission(id, rows) {
   }
   if (row.candidate) panel.append(node("section", eyebrow("Reviewed recommendation"), submission(id, row.candidate, row.attempts)));
   proposals(panel, row);
+  let follow;
   if (session.role === "operator" && session.allowed_actions.some(a => a.startsWith("attempt."))) {
-    const log = exchange(row, closed(row));
+    const {panel: log, followReceipt} = exchange(row, closed(row));
+    follow = followReceipt;
     panel.append(log);
     watchDispatch(panel, async () => {
       const fresh = await api("/api/commissions/" + id);
@@ -192,6 +194,7 @@ export async function openCommission(id, rows) {
       dispatch.className = "warning";
       dispatch.setAttribute("role", "alert");
       dispatch.textContent = "Do not launch. " + reason + ". Save unsent notes before Refresh. This log is out of date.";
+      log.querySelector(".operator-next")?.remove();
       log.querySelector("p").textContent = dispatch.textContent;
     });
   } else if (!closed(row) && session.allowed_actions.some(a => a.startsWith("decision."))) panel.append(decisions(row));
@@ -208,6 +211,7 @@ export async function openCommission(id, rows) {
     node("p", "v" + e.version + " · " + e.action + " · " + e.status + " · " + timestamp(e.at),
       node("small", e.device + " · " + e.request_id), e.payload.purpose || ""))));
   panel.append(history);
+  return follow;
 }
 
 async function county(rows) {

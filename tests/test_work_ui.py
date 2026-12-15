@@ -130,11 +130,10 @@ def test_operator_enrollment_and_files(work_page, run, browser, passphrase):
         expect(button(op, "Cancel commission")).to_have_count(0)
         for action, label in (("intent", "Record intent"), ("dispatch", "Record dispatch"),
                               ("ack", "Record acknowledgment")):
-            op.locator("summary").filter(has_text="Chief of Staff").first.click()
             if action == "intent":
+                op.locator("summary").filter(has_text="Chief of Staff").first.click()
                 op.get_by_label("Session reference").fill("trial")
             else:
-                op.locator("summary").filter(has_text=label).click()
                 op.get_by_label("Receipt and evidence files").filter(visible=True).set_input_files({
                     "name": action + ".txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
                 })
@@ -221,8 +220,7 @@ def test_operator_permission(work_page, run, browser, passphrase, action):
         op.get_by_label("Next check").fill("2030-01-01T10:00")
         button(op, "Record intent").click()
         expect(op.locator("#notice")).to_contain_text("attempt.intent")
-        op.locator("summary").filter(has_text="Chief of Staff").first.click()
-        op.locator("summary").filter(has_text="Record dispatch").click()
+        expect(button(op, "Refresh before launch")).to_be_visible()
         op.get_by_label("Actual worker path").fill("/root/unsent")
         if action == "offline":
             op.route("**/api/commissions/C1", lambda route: route.abort())
@@ -233,6 +231,7 @@ def test_operator_permission(work_page, run, browser, passphrase, action):
         else:
             op.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(op.get_by_text("Do not launch", exact=False).first).to_be_visible()
+        expect(button(op, "Refresh before launch")).to_have_count(0)
         expect(op.get_by_text("Dispatch enabled", exact=False)).to_have_count(0)
         expect(button(op, "Record dispatch")).to_be_disabled()
         expect(op.get_by_label("Actual worker path")).to_have_value("/root/unsent")

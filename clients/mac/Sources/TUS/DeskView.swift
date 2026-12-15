@@ -52,9 +52,10 @@ struct DeskView: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {}
 
-    class Coordinator: NSObject, WKNavigationDelegate {
+    class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         @Binding var failed: Bool
         let origin: URL
+        private var navigationID = UUID()
         init(failed: Binding<Bool>, origin: URL) {
             _failed = failed
             self.origin = origin
@@ -62,6 +63,7 @@ struct DeskView: NSViewRepresentable {
 
         func load(_ view: WKWebView) {
             view.navigationDelegate = self
+            view.uiDelegate = self
             guard let rules = DeskView.rules(for: origin) else { failed = true; return }
             WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "TUSDesk", encodedContentRuleList: rules
@@ -75,6 +77,44 @@ struct DeskView: NSViewRepresentable {
 
         private func permits(_ url: URL) -> Bool {
             origin == DeskView.desk ? DeskView.allows(url) : DeskView.allows(url, enrolledOrigin: origin)
+        }
+
+        func allowsFilePicker(mainFrame: Bool, frameURL: URL?, pageURL: URL?, directories: Bool) -> Bool {
+            mainFrame && !directories && !failed && frameURL.map(permits) == true && pageURL.map(permits) == true
+        }
+
+        static func selectedFiles(_ urls: [URL], response: NSApplication.ModalResponse, multiple: Bool) -> [URL]? {
+            guard response == .OK, !urls.isEmpty, multiple || urls.count == 1 else { return nil }
+            for url in urls {
+                guard url.isFileURL, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                else { return nil }
+            }
+            return urls
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            navigationID = UUID() // A reload can replace the document without changing its URL.
+        }
+
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo,
+                     completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+            guard frame.webView === webView, !webView.isLoading, let window = webView.window,
+                  window.isVisible, window.attachedSheet == nil, let page = webView.url,
+                  allowsFilePicker(mainFrame: frame.isMainFrame, frameURL: frame.request.url,
+                                   pageURL: page, directories: parameters.allowsDirectories)
+            else { completionHandler(nil); return }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.beginSheetModal(for: window) { [weak self, weak webView, weak window, navigationID] response in
+                guard let self, let webView, let window, window.isVisible, webView.window === window,
+                      webView.uiDelegate === self,
+                      self.navigationID == navigationID, !self.failed, !webView.isLoading, webView.url == page
+                else { completionHandler(nil); return }
+                completionHandler(Self.selectedFiles(panel.urls, response: response, multiple: parameters.allowsMultipleSelection))
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

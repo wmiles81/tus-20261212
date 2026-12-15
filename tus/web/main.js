@@ -452,6 +452,7 @@ export async function command(row, action, payload, files = [], options = {}) {
   const request_id = crypto.randomUUID();
   const key = device + "-pending-" + request_id;
   const current = generation;
+  let receipt;
   sending = true;
   notice.hidden = true;
   lockCommands();
@@ -473,6 +474,8 @@ export async function command(row, action, payload, files = [], options = {}) {
     localStorage.setItem(key, request_id);
     const result = await post("/api/commands", body);
     if (!session || device !== pendingKey()) return;
+    if (action.startsWith("attempt.") && current === generation && !permission?.stale &&
+        result.request_id === request_id && result.action === action && result.target === row.id) receipt = result;
     message = recorded(result);
     if (result.code && action === "worker.enroll") {
       const secret = node("code", result.code);
@@ -505,11 +508,11 @@ export async function command(row, action, payload, files = [], options = {}) {
   if (suspended) return;
   if (options.stay) return load();
   if (action === "commission.create" && !created) return load();
-  if (location.hash === "#" + row.id) await load();
+  if (location.hash === "#" + row.id) await load(null, false, {receipt});
   else location.hash = row.id;
 }
 
-export async function load(requestId = null, returning = false) {
+export async function load(requestId = null, returning = false, {receipt, checked} = {}) {
   if (document.hidden || (suspended && !returning)) return;
   suspended = false;
   const current = ++generation;
@@ -517,7 +520,10 @@ export async function load(requestId = null, returning = false) {
   try {
     const principal = await api("/api/session");
     if (current !== generation) return;
-    if (session && (principal.device !== session.device || principal.version !== session.version)) clearPrivateView();
+    if (session && (principal.device !== session.device || principal.version !== session.version)) {
+      clearPrivateView();
+      receipt = null;
+    }
     session = principal;
     pair.hidden = true;
     const recovered = [];
@@ -546,7 +552,7 @@ export async function load(requestId = null, returning = false) {
       clearPreviews();
       workspace.replaceChildren();
     }
-    await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical, created);
+    const follow = await work.routeWork(target, desk.commissions.filter(row => row.id !== "CL01"), historical, created);
     created = null;
     if (current !== generation) return;
     $("#limits").textContent = session.role + " · Device " + session.device.slice(0, 6) +
@@ -592,6 +598,15 @@ export async function load(requestId = null, returning = false) {
     }
     message = "";
     lockCommands();
+    // Only an in-memory, confirmed write can guide the refreshed log. Resume and
+    // receipt recovery never supply a next step or replay an operator action.
+    if (receipt && receipt.target === target && session.role === "operator" && permission && !permission.stale &&
+        !pending.length && !unresolved.length && !recovered.length && navigator.onLine) {
+      const refresh = () => {
+        if (current === generation && !sending && !permission?.stale) return load(null, false, {receipt, checked: true});
+      };
+      follow?.(receipt, recorded(receipt), checked ? null : refresh);
+    }
   } catch (failure) {
     if (current === generation) disconnected();
   }
